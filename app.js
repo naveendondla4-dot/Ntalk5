@@ -31,6 +31,7 @@ const fmt = d => d ? new Date(d).toLocaleTimeString([], {hour:"2-digit",minute:"
 
 function ico(name,filled){
   const p={
+    minimize:'<path d="M4 14h6v6M20 10h-6V4M10 14l-6 6M14 10l6-6"/>',
     chat:'<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-9.5A7.5 7.5 0 0 1 10.5 4h2A7.5 7.5 0 0 1 20 11.5Z"/>',
     phone:'<path d="M7 4h3l1.5 4-2 1.5a15 15 0 0 0 5 5l1.5-2 4 1.5v3c0 1-1 1.5-2 1.5C11 18.5 5.5 13 5.5 6c0-1 .5-2 1.5-2Z"/>',
     video:'<rect x="3" y="6" width="12" height="12" rx="3"/><path d="m15 10 6-3v10l-6-3Z"/>',
@@ -752,12 +753,14 @@ function updateCallStatus(s){
  const e=document.getElementById("callStatus");if(e)e.textContent=c.status;
 }
 function showCallOverlay(){
+ pauseShorts();
  document.querySelector(".call-overlay")?.remove();const c=state.call,video=c.type==="video";
- document.body.insertAdjacentHTML("beforeend",`<div class="call-overlay ${video?"video":""}"><button class="close-call" onclick="endCall(true)">${ico("x")}</button><div class="call-main">${video?`<video id="remoteVideo" class="remote-video" autoplay playsinline></video><div id="remoteAvatar" class="video-avatar">${esc(avatarName(c.otherName))}</div><video id="localVideo" class="local-video" autoplay muted playsinline></video>`:`<audio id="remoteVideo" autoplay playsinline></audio><div id="remoteAvatar" class="call-avatar">${esc(avatarName(c.otherName))}</div>`}<div class="call-title"><h1>${video?"Video Call":"Voice Call"}</h1><h2>${esc(c.otherName)}</h2><p id="callStatus">${esc(c.status)}</p></div><div class="call-controls"><button onclick="toggleMute(this)">${ico("mic")}</button>${video?`<button onclick="toggleCamera(this)">${ico("camera")}</button>`:""}<button onclick="toggleSpeaker(this)" title="Speaker">${ico("speaker")}</button><button class="end" onclick="endCall(true)">${ico("phone")}</button></div></div></div>`);
+ document.body.insertAdjacentHTML("beforeend",`<div class="call-overlay ${video?"video":""}"><button class="close-call" onclick="endCall(true)">${ico("x")}</button><div class="call-main">${video?`<video id="remoteVideo" class="remote-video" autoplay playsinline></video><div id="remoteAvatar" class="video-avatar">${esc(avatarName(c.otherName))}</div><video id="localVideo" class="local-video" autoplay muted playsinline></video>`:`<audio id="remoteVideo" autoplay playsinline></audio><div id="remoteAvatar" class="call-avatar">${esc(avatarName(c.otherName))}</div>`}<div class="call-title"><h1>${video?"Video Call":"Voice Call"}</h1><h2>${esc(c.otherName)}</h2><p id="callStatus">${esc(c.status)}</p></div><div class="call-controls"><button onclick="toggleMute(this)">${ico("mic")}</button>${video?`<button onclick="toggleCamera(this)">${ico("camera")}</button>`:""}<button onclick="toggleSpeaker(this)" title="Speaker">${ico("speaker")}</button><button onclick="minimizeCall()" title="Minimize">${ico("minimize")}</button><button class="end" onclick="endCall(true)">${ico("phone")}</button></div></div></div>`);
  if(video&&localStream){const v=document.getElementById("localVideo");v.srcObject=localStream;v.play?.().catch(()=>{})}
  attachRemote();
 }
 function renderIncomingCall(){
+ pauseShorts();
  document.querySelector(".call-overlay")?.remove();const c=state.call;
  document.body.insertAdjacentHTML("beforeend",`<div class="call-overlay incoming"><div class="incoming-card"><div class="call-avatar">${esc(avatarName(c.otherName))}</div><h2>${esc(c.otherName)}</h2><p>Incoming ${c.type==="video"?"video":"voice"} call</p><div class="incoming-actions"><button class="reject" onclick="rejectCall()">${ico("x")}</button><button class="accept" onclick="acceptCall()">${ico("check")}</button></div></div></div>`);
  startRing("in");
@@ -774,6 +777,7 @@ async function endCall(send=true,outcome){
  try{peer?.close()}catch{}
  peer=null;localStream?.getTracks().forEach(t=>t.stop());localStream=null;remoteStream=null;pendingIce=[];state.call=null;
  document.querySelector(".call-overlay")?.remove();
+ syncCallMini();
 }
 function logCall(c,outcome){
  if(!hasSupabase||!uid())return;
@@ -785,6 +789,62 @@ function logCall(c,outcome){
 }
 function toggleMute(btn){const t=localStream?.getAudioTracks()[0];if(t){t.enabled=!t.enabled;btn.classList.toggle("muted",!t.enabled)}}
 function toggleCamera(btn){const t=localStream?.getVideoTracks()[0];if(t){t.enabled=!t.enabled;btn.classList.toggle("muted",!t.enabled)}}
+
+/* =====================  MINIMIZE CALL  ===================== */
+// The call screen is only restyled, never removed, so audio/video keep running.
+function callScreen(){return document.getElementById("gcallView")||document.querySelector(".call-overlay:not(.incoming)")}
+function isCallMini(){return !!callScreen()?.classList.contains("mini")}
+function callBlocksBack(){return !isCallMini()&&!!(state.call||state.gcall||state.ginvite||document.getElementById("gcallView"))}
+function minimizeCall(){
+ const el=callScreen(),c=state.gcall||state.call;if(!el||!c||el.classList.contains("mini"))return;
+ el.classList.add("mini",c.type==="video"?"mini-video":"mini-bar");
+ el.insertAdjacentHTML("beforeend",`<div class="mini-ui" title="Return to call"><div class="mini-info"><b class="mini-name">${esc(state.gcall?c.name:c.otherName)}</b><small class="mini-status"></small></div><button class="mini-end" title="End call">${ico("phone")}</button></div>`);
+ bindMiniCall(el);
+ if(state.page==="shorts"){state.shortsMuted=true;state.shortsBlocked=false;document.querySelectorAll(".short-video").forEach(v=>{v.muted=true});paintShortSound()}
+ clearInterval(state.miniTimer);state.miniTimer=setInterval(syncCallMini,500);
+ syncCallMini();syncNav();
+}
+function expandCall(){
+ const el=callScreen();if(!el||!el.classList.contains("mini"))return;
+ document.activeElement?.blur?.();
+ el.classList.remove("mini","mini-video","mini-bar");el.removeAttribute("style");el.querySelector(".mini-ui")?.remove();
+ pauseShorts();
+ syncCallMini();syncNav();
+}
+function syncCallMini(){
+ const el=callScreen(),mini=!!el&&el.classList.contains("mini");
+ document.body.classList.toggle("call-bar",mini&&el.classList.contains("mini-bar"));
+ if(!mini){clearInterval(state.miniTimer);state.miniTimer=null;return}
+ const g=state.gcall,c=g||state.call,out=el.querySelector(".mini-status");if(!c||!out)return;
+ const live=g?[...g.peers.values()].some(e=>e.state==="connected"):c.status==="Connected";
+ let text=g?(document.getElementById("gcStatus")?.textContent||""):c.status;
+ if(live&&c.answeredAt){const t=Math.max(0,Math.floor((Date.now()-c.answeredAt)/1000));text=String(Math.floor(t/60)).padStart(2,"0")+":"+String(t%60).padStart(2,"0")}
+ if(out.textContent!==text)out.textContent=text;
+}
+function placeMiniCall(el,left,top){
+ el.style.left=Math.max(4,Math.min(window.innerWidth-el.offsetWidth-4,left))+"px";
+ el.style.top=Math.max(4,Math.min(window.innerHeight-el.offsetHeight-4,top))+"px";
+ el.style.right="auto";
+}
+function bindMiniCall(el){
+ const ui=el.querySelector(".mini-ui"),end=ui.querySelector(".mini-end");
+ let drag=null,moved=false;
+ end.addEventListener("pointerdown",e=>e.stopPropagation());
+ end.addEventListener("click",e=>{e.stopPropagation();if(state.gcall)leaveGroupCall(true);else endCall(true)});
+ ui.addEventListener("pointerdown",e=>{
+  moved=false;if(!el.classList.contains("mini-video"))return;
+  const r=el.getBoundingClientRect();drag={x:e.clientX,y:e.clientY,l:r.left,t:r.top};ui.setPointerCapture?.(e.pointerId);
+ });
+ ui.addEventListener("pointermove",e=>{
+  if(!drag)return;const dx=e.clientX-drag.x,dy=e.clientY-drag.y;
+  if(!moved&&Math.hypot(dx,dy)<8)return;
+  moved=true;placeMiniCall(el,drag.l+dx,drag.t+dy);
+ });
+ ui.addEventListener("pointerup",()=>{drag=null});
+ ui.addEventListener("pointercancel",()=>{drag=null});
+ ui.addEventListener("click",()=>{if(!moved)expandCall();moved=false});
+}
+window.addEventListener("resize",()=>{const el=callScreen();if(el&&el.classList.contains("mini-video")&&el.style.left)placeMiniCall(el,parseFloat(el.style.left),parseFloat(el.style.top))});
 
 let deferredPrompt=null;
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredPrompt=e});
@@ -1200,6 +1260,7 @@ function onGroupSignal(p){
  else if(p.kind==="g_leave")removeGroupPeer(p.from);
 }
 function renderGroupIncoming(){
+ pauseShorts();
  document.querySelector(".call-overlay")?.remove();const inv=state.ginvite;
  document.body.insertAdjacentHTML("beforeend",`<div class="call-overlay incoming"><div class="incoming-card"><div class="call-avatar">${esc(avatarName(inv.name))}</div><h2>${esc(inv.name)}</h2><p>${esc(inv.fromName)} · Incoming group ${inv.type==="video"?"video":"voice"} call</p><div class="incoming-actions"><button class="reject" onclick="dismissGroupInvite()">${ico("x")}</button><button class="accept" onclick="acceptGroupInvite()">${ico("check")}</button></div></div></div>`);
  startRing("in");
@@ -1287,7 +1348,7 @@ async function flushGroupIce(e){while(e.pending.length){try{await e.pc.addIceCan
 function showGroupCall(){
  const g=state.gcall;document.getElementById("gcallView")?.remove();
  const video=g.type==="video";
- document.body.insertAdjacentHTML("beforeend",`<div id="gcallView" class="gcall"><div class="gc-top"><b>${esc(g.name)}</b><small id="gcStatus">Calling…</small></div><div id="gcGrid" class="gc-grid"></div><div class="gc-controls"><button onclick="toggleMute(this)">${ico("mic")}</button>${video?`<button onclick="toggleCamera(this)">${ico("camera")}</button>`:""}<button onclick="toggleSpeaker(this)" title="Speaker">${ico("speaker")}</button><button class="end" onclick="leaveGroupCall(true)">${ico("phone")}</button></div></div>`);
+ document.body.insertAdjacentHTML("beforeend",`<div id="gcallView" class="gcall"><div class="gc-top"><b>${esc(g.name)}</b><small id="gcStatus">Calling…</small></div><div id="gcGrid" class="gc-grid"></div><div class="gc-controls"><button onclick="toggleMute(this)">${ico("mic")}</button>${video?`<button onclick="toggleCamera(this)">${ico("camera")}</button>`:""}<button onclick="toggleSpeaker(this)" title="Speaker">${ico("speaker")}</button><button onclick="minimizeCall()" title="Minimize">${ico("minimize")}</button><button class="end" onclick="leaveGroupCall(true)">${ico("phone")}</button></div></div>`);
  addGroupTile(uid(),"You",true);
  g.peers.forEach(e=>addGroupTile(e.userId,e.name));
  updateGroupStatus();
@@ -1339,6 +1400,7 @@ function leaveGroupCall(send=true){
  g.peers.forEach(e=>{try{e.pc.close()}catch{}});
  localStream?.getTracks().forEach(t=>t.stop());localStream=null;
  state.gcall=null;document.getElementById("gcallView")?.remove();
+ syncCallMini();
 }
 function logGroupCall(g){
  if(!hasSupabase||!uid())return;
@@ -1571,8 +1633,8 @@ async function stageVideo(file){
 }
 
 /* =====================  SHORTS  ===================== */
-const shortsMuted=()=>state.shortsMuted!==false;
-function openShorts(){state.page="shorts";state.activeChat=null;state.shortsMounted=false;render()}
+const shortsMuted=()=>state.shortsMuted===true;
+function openShorts(){state.page="shorts";state.activeChat=null;state.shortsMounted=false;state.shortsMuted=!!(state.call||state.gcall);state.shortsBlocked=false;render()}
 function shortsView(){return `<section class="shorts"><header class="shorts-head"><button class="round" onclick="leaveShorts()" title="Back">‹</button><b>Shorts</b><button class="round" onclick="openShortUpload()" title="Upload a short">${ico("plus")}</button></header><div id="shortsScroll" class="shorts-scroll"></div></section>`}
 async function initShorts(){
  state.shortsList=[];state.shortsEnd=false;state.shortsLoading=false;
@@ -1599,7 +1661,7 @@ async function loadMoreShorts(first=false){
 }
 function shortItem(r){
  const name=r.full_name||r.username;
- return `<div class="short" data-sid="${r.id}"><video class="short-video" src="${esc(r._url||"")}" loop playsinline preload="metadata" onclick="toggleShortPlay(this)" onerror="shortVideoError('${r.id}')"></video><div class="short-shade"></div><div class="short-info"><div class="short-user">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></div>${r.caption?`<p>${esc(r.caption)}</p>`:""}</div><div class="short-actions"><button id="sl-${r.id}" class="${r.liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",!!r.liked)}<span>${r.likes}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="sc-${r.id}">${r.comments}</span></button><button class="short-sound" onclick="toggleShortSound()">${ico(shortsMuted()?"mute":"speaker")}</button>${r.user_id===uid()?`<button onclick="deleteShort('${r.id}')">${ico("trash")}</button>`:""}</div></div>`;
+ return `<div class="short" data-sid="${r.id}"><video class="short-video" src="${esc(r._url||"")}" loop playsinline preload="metadata" onclick="toggleShortPlay(this)" onerror="shortVideoError('${r.id}')"></video><div class="short-shade"></div><div class="short-info"><div class="short-user">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></div>${r.caption?`<p>${esc(r.caption)}</p>`:""}</div><div class="short-actions"><button id="sl-${r.id}" class="${r.liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",!!r.liked)}<span>${r.likes}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="sc-${r.id}">${r.comments}</span></button><button class="short-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button>${r.user_id===uid()?`<button onclick="deleteShort('${r.id}')">${ico("trash")}</button>`:""}</div></div>`;
 }
 function setupShortsObserver(){
  const box=document.getElementById("shortsScroll");if(!box)return;
@@ -1608,8 +1670,7 @@ function setupShortsObserver(){
    es.forEach(e=>{
     const v=e.target.querySelector("video");if(!v)return;
     if(e.isIntersecting&&e.intersectionRatio>=.7){
-     v.muted=shortsMuted();
-     const p=v.play();if(p&&p.catch)p.catch(()=>{v.muted=true;const q=v.play();if(q&&q.catch)q.catch(()=>{})});
+     playShort(v);
      const items=[...box.children];if(items.indexOf(e.target)>=items.length-3)loadMoreShorts();
     }else v.pause();
    });
@@ -1617,11 +1678,32 @@ function setupShortsObserver(){
  }
  box.querySelectorAll(".short").forEach(el=>{if(!el._obs){el._obs=true;state.shortsObs.observe(el)}});
 }
-function toggleShortPlay(v){if(v.paused){const p=v.play();if(p&&p.catch)p.catch(()=>{})}else v.pause()}
+const shortsSilent=()=>shortsMuted()||!!state.shortsBlocked;
+function paintShortSound(){document.querySelectorAll(".short-sound").forEach(b=>{b.innerHTML=ico(shortsSilent()?"mute":"speaker")})}
+function playShort(v){
+ v.muted=shortsMuted();
+ const p=v.play();if(!p||!p.catch)return;
+ p.then(()=>{if(!v.muted&&state.shortsBlocked){state.shortsBlocked=false;paintShortSound()}}).catch(err=>{
+  // only when the browser blocks sound: play muted, the next tap turns sound on
+  if(!err||err.name!=="NotAllowedError"||v.muted)return;
+  state.shortsBlocked=true;v.muted=true;paintShortSound();
+  const q=v.play();if(q&&q.catch)q.catch(()=>{});
+ });
+}
+function pauseShorts(){document.querySelectorAll(".short-video").forEach(v=>v.pause())}
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden){state.shortsResume=[...document.querySelectorAll(".short-video")].find(v=>!v.paused)||null;pauseShorts()}
+ else{const v=state.shortsResume;state.shortsResume=null;if(v&&v.isConnected&&!state.call&&!state.gcall&&!state.ginvite)playShort(v)}
+});
+function toggleShortPlay(v){
+ if(state.shortsBlocked&&!shortsMuted()){state.shortsBlocked=false;v.muted=false;paintShortSound();if(v.paused)playShort(v);return}
+ if(v.paused)playShort(v);else v.pause()
+}
 function toggleShortSound(){
- state.shortsMuted=!shortsMuted();
+ state.shortsMuted=!shortsSilent();
+ state.shortsBlocked=false;
  document.querySelectorAll(".short-video").forEach(v=>{v.muted=state.shortsMuted});
- document.querySelectorAll(".short-sound").forEach(b=>{b.innerHTML=ico(state.shortsMuted?"mute":"speaker")});
+ paintShortSound();
 }
 function paintLike(r){const b=document.getElementById("sl-"+r.id);if(b){b.classList.toggle("liked",!!r.liked);b.innerHTML=`${ico("heart",!!r.liked)}<span>${r.likes}</span>`}}
 async function likeShort(id){
@@ -1853,7 +1935,7 @@ function layerCount(){
  if(document.getElementById("modalRoot"))n++;
  if(document.getElementById("memoEditor"))n++;
  if(document.getElementById("contactPage"))n++;
- if(state.call||state.gcall||state.ginvite||document.getElementById("gcallView"))n++;
+ if(callBlocksBack())n++;
  if(state.user&&state.activeChat!==null&&(state.page==="chats"||state.page==="groups"))n++;
  if(state.user&&state.secretOpen)n++;
  if(state.user&&state.page!=="chats")n++;
@@ -1867,7 +1949,7 @@ function topLayerClose(){
  if(document.getElementById("modalRoot")){if(secretResolve)secretCancel();else closeModal();return true}
  if(document.getElementById("memoEditor")){closeMemoEditor();return true}
  if(document.getElementById("contactPage")){closeContactPage();return true}
- if(state.call||state.gcall||state.ginvite||document.getElementById("gcallView"))return true;
+ if(callBlocksBack()){minimizeCall();return true}
  if(state.activeChat!==null&&(state.page==="chats"||state.page==="groups")){state.activeChat=null;state.messages=[];render();return true}
  if(state.secretOpen){state.secretOpen=false;render();return true}
  if(state.page!=="chats"){state.page=(state.page==="memos"&&state.memoFrom==="profile")?"profile":"chats";state.shortsMounted=false;render();return true}

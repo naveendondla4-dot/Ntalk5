@@ -653,3 +653,43 @@ body[data-theme="light"] .card3d{box-shadow:inset 0 1px 0 rgba(255,255,255,.9),0
   .cube,.modal,.cpage,.mpage{animation:none !important}
   .round,.primary,.chat-row,.btn3d{transition:none !important}
 }
+
+/* ===== NTalk: minimize call ===== */
+.mini-ui{display:none}
+.call-overlay.mini,.gcall.mini{inset:auto;padding:0;z-index:600;overflow:hidden;backdrop-filter:none;-webkit-backdrop-filter:none}
+.mini>.close-call,.mini>.gc-top,.mini>.gc-controls,.mini .call-controls,.mini .call-title,.mini .local-video{display:none !important}
+.mini-end{flex:none;width:38px;height:38px;border-radius:50%;display:grid;place-items:center;padding:0;border:2px solid #fff;background:#e11d48;color:#fff}
+.mini-end .ui-icon{width:18px;height:18px;transform:rotate(135deg)}
+
+/* voice call: top bar */
+.call-overlay.mini.mini-bar,.gcall.mini.mini-bar{display:block;top:0;left:0;right:0;height:var(--cbh);background:linear-gradient(135deg,#ff4d9d,#b8327a);box-shadow:0 4px 18px rgba(255,77,157,.35)}
+.mini-bar>.call-main,.mini-bar>.gc-grid{display:none}
+.mini-bar .mini-ui{position:absolute;inset:0;display:flex;align-items:center;gap:10px;padding:env(safe-area-inset-top,0px) 12px 0 16px;color:#fff;cursor:pointer}
+.mini-bar .mini-info{flex:1;min-width:0;display:flex;flex-direction:column;line-height:1.25}
+.mini-bar .mini-name{font-size:14px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.mini-bar .mini-status{font-size:12px;opacity:.92}
+
+/* video call: small window you can drag */
+.call-overlay.mini.mini-video,.gcall.mini.mini-video{display:block;top:calc(82px + env(safe-area-inset-top,0px));right:12px;width:120px;height:172px;border-radius:16px;border:2px solid #ff4d9d;background:#10152a;box-shadow:0 14px 34px rgba(0,0,0,.45)}
+.mini-video>.call-main{position:absolute;inset:0;width:100%;height:100%;max-height:none;padding:0;border-radius:0;box-shadow:none}
+.mini-video .video-avatar{width:56px;height:56px;font-size:22px}
+.mini-video>.gc-grid{position:absolute;inset:0;gap:2px;padding:0}
+.mini-video .gc-tile{border-radius:0}
+.mini-video .gc-name{display:none}
+.mini-video .gc-av{width:30px;height:30px;font-size:13px}
+.mini-video .mini-ui{display:block;position:absolute;inset:0;z-index:10;color:#fff;cursor:pointer;touch-action:none;user-select:none;-webkit-user-select:none}
+.mini-video .mini-name{display:none}
+.mini-video .mini-info{position:absolute;left:0;right:0;bottom:0;padding:4px 6px;text-align:center;font-size:11px;background:rgba(0,0,0,.55)}
+.mini-video .mini-end{position:absolute;top:6px;right:6px;width:32px;height:32px}
+.mini-video .mini-end .ui-icon{width:15px;height:15px}
+
+/* move the app below the call bar */
+body.call-bar{--cbh:calc(56px + env(safe-area-inset-top,0px));padding-top:var(--cbh);box-sizing:border-box}
+body.call-bar .shell{height:calc(100dvh - var(--cbh)) !important;min-height:0 !important}
+body.call-bar .main,body.call-bar .shorts{height:calc(100dvh - var(--cbh)) !important}
+@media(max-width:520px){
+  body.call-bar .main{height:calc(100dvh - 68px - var(--cbh)) !important}
+  body.call-bar.in-chat .main{height:calc(100dvh - var(--cbh)) !important}
+}
+body.call-bar .cpage,body.call-bar .mpage,body.call-bar .story,body.call-bar .media-view,body.call-bar .modal-back{top:var(--cbh)}
+body.call-bar .toast{top:calc(var(--cbh) + 8px)}
