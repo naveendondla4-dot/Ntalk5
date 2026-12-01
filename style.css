@@ -693,3 +693,12 @@ body.call-bar .main,body.call-bar .shorts{height:calc(100dvh - var(--cbh)) !impo
 }
 body.call-bar .cpage,body.call-bar .mpage,body.call-bar .story,body.call-bar .media-view,body.call-bar .modal-back{top:var(--cbh)}
 body.call-bar .toast{top:calc(var(--cbh) + 8px)}
+
+/* ===== NTalk: reels tabs, follow, share ===== */
+.reel-tabs{display:flex;gap:2px;background:rgba(0,0,0,.4);border-radius:20px;padding:3px}
+.reel-tabs button{background:transparent;color:#fff;border:0;border-radius:16px;padding:6px 14px;font-size:14px;font-weight:600;cursor:pointer}
+.reel-tabs button.on{background:#fff;color:#000}
+.reel-follow{margin-left:6px;background:transparent;color:#fff;border:1.5px solid #fff;border-radius:8px;padding:3px 12px;font-size:13px;font-weight:600;cursor:pointer}
+.reel-follow.on{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.5)}
+.pf-follow{margin:4px 0 10px;font-size:14px;opacity:.85}
+.reel-link{display:inline-block;font-weight:600;text-decoration:underline}

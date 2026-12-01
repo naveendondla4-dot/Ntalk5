@@ -126,7 +126,7 @@ function sidebar(){
  <button class="${state.page==="chats"?"selected":""}" onclick="state.page='chats';state.activeChat=null;render()">${ico("chat")}<span>Chats</span></button>
  <button class="${state.page==="calls"?"selected":""}" onclick="state.page='calls';state.activeChat=null;render()">${ico("phone")}<span>Calls</span></button>
  <button class="${state.page==="groups"?"selected":""}" onclick="state.page='groups';state.activeChat=null;render()">${ico("users")}<span>Groups</span></button>
- <button class="${state.page==="shorts"?"selected":""}" onclick="openShorts()">${ico("film")}<span>Shorts</span></button>
+ <button class="${state.page==="shorts"?"selected":""}" onclick="openShorts()">${ico("film")}<span>Reels</span></button>
  <button class="${state.page==="profile"?"selected":""}" onclick="state.page='profile';state.activeChat=null;render()">${ico("user")}<span>Profile</span></button>
  </nav>
  <div class="side-user">${avatarBox(meName(),state.user?.avatar_url)}<div><b>${esc(meName())}</b><small>${esc(state.user?.username||"@user")}</small></div></div></aside>`;
@@ -236,7 +236,7 @@ function messageBubble(m){
  const mine=m.sender_id===uid();
  const c=state.chats[state.activeChat];
  if(m.deleted_at)return `<div class="bubble ${mine?"me":"them"} deleted" data-mid="${m.id}"><i>🚫 This message was deleted</i><small>${fmt(m.created_at)}</small></div>`;
- let body=esc(m.content||"");
+ let body=esc(m.content||"").replace(/https?:\/\/[^\s<]*[?&]reel=([0-9a-fA-F-]{36})/g,(u,rid)=>`<a href="${u}" class="reel-link" onclick="openReelById('${rid}');return false">▶ Watch reel</a>`);
  if(m.file_path){
    const label=esc(m.file_name||"Attachment"), mime=m.mime_type||"";
    if(!m._url) body=`<button class="media-load" onclick="loadMedia('${m.id}')">⚠ ${label}<small>Tap to load</small></button>`;
@@ -361,7 +361,7 @@ async function onNewMessage(payload){
  const visible=isOpen&&!document.hidden;
  if(m.file_path)m._url=await signedUrl(m.file_path);
  if(isOpen&&!state.messages.some(x=>x.id===m.id))state.messages.push(m);
- c.msg=m.content||(m.message_type==="image"?"Photo":m.message_type==="video"?"Video":"File");
+ c.msg=reelPrev(m.content)||(m.message_type==="image"?"Photo":m.message_type==="video"?"Video":"File");
  c.time=m.created_at;
  if(!c.is_group){
    const now=new Date().toISOString();
@@ -406,7 +406,7 @@ async function notifyIncoming(c,m){
  if(prefOf(c.id).muted)return;
  const sec=isSecret(c.id);
  const who=sec?"NTalk":(c.is_group?`${senderName(m.sender_id)} · ${c.name}`:c.name);
- const body=sec?"New message":(m.content||(m.message_type==="image"?"📷 Photo":m.message_type==="video"?"🎥 Video":"📎 File"));
+ const body=sec?"New message":(reelPrev(m.content)||(m.message_type==="image"?"📷 Photo":m.message_type==="video"?"🎥 Video":"📎 File"));
  if(document.hidden&&state.pushActive)return;
  playBeep();
  if(document.hidden&&"Notification" in window&&Notification.permission==="granted"){
@@ -1015,10 +1015,11 @@ async function announceReady(callerId){
 }
 function handleLaunchParams(){
  const q=new URLSearchParams(location.search);
- const call=q.get("call"),chat=q.get("chat"),gcall=q.get("gcall"),from=q.get("from"),t=Number(q.get("t")||0);
- if(!call&&!chat&&!gcall)return;
+ const call=q.get("call"),chat=q.get("chat"),gcall=q.get("gcall"),from=q.get("from"),t=Number(q.get("t")||0),reel=q.get("reel");
+ if(!call&&!chat&&!gcall&&!reel)return;
  history.replaceState(null,"",location.pathname+location.hash);
  if(chat)openChatById(chat);
+ if(reel&&/^[0-9a-fA-F-]{36}$/.test(reel))openReelById(reel);
  if(call&&Date.now()-t<60000)announceReady(call);
  if(gcall&&from&&Date.now()-t<60000)announceGroupReady(from,gcall);
 }
@@ -1635,33 +1636,144 @@ async function stageVideo(file){
 /* =====================  SHORTS  ===================== */
 const shortsMuted=()=>state.shortsMuted===true;
 function openShorts(){state.page="shorts";state.activeChat=null;state.shortsMounted=false;state.shortsMuted=!!(state.call||state.gcall);state.shortsBlocked=false;render()}
-function shortsView(){return `<section class="shorts"><header class="shorts-head"><button class="round" onclick="leaveShorts()" title="Back">‹</button><b>Shorts</b><button class="round" onclick="openShortUpload()" title="Upload a short">${ico("plus")}</button></header><div id="shortsScroll" class="shorts-scroll"></div></section>`}
+const reelTab=()=>state.reelTab==="following"?"following":"foryou";
+function shortsView(){const t=reelTab();return `<section class="shorts"><header class="shorts-head"><button class="round" onclick="leaveShorts()" title="Back">‹</button><div class="reel-tabs"><button id="rt-foryou" class="${t==="foryou"?"on":""}" onclick="setReelTab('foryou')">For You</button><button id="rt-following" class="${t==="following"?"on":""}" onclick="setReelTab('following')">Following</button></div><button class="round" onclick="openShortUpload()" title="Upload a reel">${ico("plus")}</button></header><div id="shortsScroll" class="shorts-scroll"></div></section>`}
+const isFollowing=id=>!!(state.following&&state.following.has(id));
+async function loadFollowing(){
+ if(!hasSupabase||!uid())return;
+ const {data,error}=await sb.from("follows").select("following_id").eq("follower_id",uid());
+ if(error){console.warn("follows",error);return}
+ state.following=new Set((data||[]).map(r=>r.following_id));
+}
 async function initShorts(){
- state.shortsList=[];state.shortsEnd=false;state.shortsLoading=false;
+ const gen=state.reelGen=(state.reelGen||0)+1;
+ state.shortsList=[];state.shortsEnd=false;state.shortsLoading=false;state.shortsCursor=null;
  if(state.shortsObs){state.shortsObs.disconnect();state.shortsObs=null}
  const box=document.getElementById("shortsScroll");if(!box)return;
- box.innerHTML=`<div class="short-msg">Loading shorts…</div>`;
+ box.innerHTML=`<div class="short-msg">Loading reels…</div>`;
+ await loadFollowing();
+ if(gen!==state.reelGen)return;
  await loadMoreShorts(true);
+}
+function setReelTab(t){
+ if(reelTab()===t)return;
+ state.reelTab=t;
+ document.getElementById("rt-foryou")?.classList.toggle("on",t==="foryou");
+ document.getElementById("rt-following")?.classList.toggle("on",t==="following");
+ pauseShorts();initShorts();
+}
+async function fetchReelRow(id){
+ try{
+  const {data:s0}=await sb.from("shorts").select("id,user_id,video_path,caption,created_at").eq("id",id).maybeSingle();
+  if(!s0)return null;
+  const [pr,lk,cm,me]=await Promise.all([
+   sb.from("profiles").select("full_name,display_name,username,avatar_url").eq("id",s0.user_id).maybeSingle(),
+   sb.from("short_likes").select("short_id",{count:"exact",head:true}).eq("short_id",id),
+   sb.from("short_comments").select("id",{count:"exact",head:true}).eq("short_id",id),
+   sb.from("short_likes").select("short_id").eq("short_id",id).eq("user_id",uid()).maybeSingle()]);
+  const p=pr.data||{};
+  return {...s0,full_name:p.display_name||p.full_name||null,username:p.username||"user",avatar_url:p.avatar_url||null,likes:lk.count||0,comments:cm.count||0,liked:!!me.data};
+ }catch(e){console.warn("reel",e);return null}
 }
 async function loadMoreShorts(first=false){
  if(state.shortsLoading||state.shortsEnd||!hasSupabase)return;
+ const gen=state.reelGen,fol=reelTab()==="following",size=fol?30:8;
  state.shortsLoading=true;
- const last=state.shortsList[state.shortsList.length-1];
- const {data,error}=await sb.rpc("shorts_feed",{p_limit:8,p_before:last?last.created_at:null});
+ let rows=[],cursor=state.shortsCursor||null,error=null,done=false,guard=0;
+ while(!done&&guard++<10){
+  const {data,error:e}=await sb.rpc("shorts_feed",{p_limit:size,p_before:cursor});
+  if(gen!==state.reelGen)return;
+  if(e){error=e;break}
+  const batch=data||[];
+  if(batch.length<size)state.shortsEnd=true;
+  if(batch.length)cursor=batch[batch.length-1].created_at;
+  rows=rows.concat(fol?batch.filter(r=>isFollowing(r.user_id)):batch);
+  if(!fol||rows.length>=8||state.shortsEnd)done=true;
+ }
+ state.shortsCursor=cursor;
  state.shortsLoading=false;
  const box=document.getElementById("shortsScroll");if(!box||state.page!=="shorts")return;
- if(error){box.innerHTML=`<div class="short-msg">Could not load shorts.<br><small>${esc(error.message)}</small></div>`;return}
- const rows=data||[];
- if(rows.length<8)state.shortsEnd=true;
+ if(error){box.innerHTML=`<div class="short-msg">Could not load reels.<br><small>${esc(error.message)}</small></div>`;return}
+ if(first&&state.reelFocus&&!fol){
+  const fid=state.reelFocus;state.reelFocus=null;
+  const fr=await fetchReelRow(fid);
+  if(gen!==state.reelGen)return;
+  if(fr){rows=rows.filter(r=>r.id!==fid);rows.unshift(fr)}
+ }
  await Promise.all(rows.map(async r=>{r._url=await signedUrl(r.video_path)}));
+ if(gen!==state.reelGen)return;
  if(first)box.innerHTML="";
- if(first&&!rows.length){box.innerHTML=`<div class="short-msg">No shorts yet.<br>Tap + to upload the first one.</div>`;return}
+ if(first&&!rows.length){box.innerHTML=fol?`<div class="short-msg">No reels from people you follow yet.<br>Follow people from the For You tab.</div>`:`<div class="short-msg">No reels yet.<br>Tap + to upload the first one.</div>`;return}
  rows.forEach(r=>{state.shortsList.push(r);box.insertAdjacentHTML("beforeend",shortItem(r))});
  setupShortsObserver();
 }
+/* ---- follow ---- */
+function paintFollow(id){document.querySelectorAll(`.reel-follow[data-fuid="${id}"]`).forEach(b=>{const f=isFollowing(id);b.classList.toggle("on",f);b.textContent=f?"Following":"Follow"})}
+async function toggleFollow(id){
+ if(!id||id===uid())return;
+ if(!state.following)state.following=new Set();
+ const want=!state.following.has(id);
+ if(want)state.following.add(id);else state.following.delete(id);
+ paintFollow(id);state.followStatsAt=0;
+ const {error}=want?await sb.from("follows").insert({follower_id:uid(),following_id:id}):await sb.from("follows").delete().eq("follower_id",uid()).eq("following_id",id);
+ if(error&&error.code!=="23505"){
+  if(want)state.following.delete(id);else state.following.add(id);
+  paintFollow(id);console.warn(error);alert("Could not update follow: "+error.message);
+ }
+}
+async function loadFollowStats(){
+ if(!hasSupabase||!uid())return;
+ const paint=()=>{const el=document.getElementById("pfFollow");const st=state.followStats;if(el&&st)el.innerHTML=`<b>${st.followers}</b> followers · <b>${st.following}</b> following`};
+ paint();
+ if(Date.now()-(state.followStatsAt||0)<30000)return;
+ state.followStatsAt=Date.now();
+ const [a,b]=await Promise.all([sb.from("follows").select("follower_id",{count:"exact",head:true}).eq("following_id",uid()),sb.from("follows").select("following_id",{count:"exact",head:true}).eq("follower_id",uid())]);
+ if(a.error||b.error){state.followStatsAt=0;return}
+ state.followStats={followers:a.count||0,following:b.count||0};
+ paint();
+}
+/* ---- share ---- */
+function reelLink(id){
+ const web=/^https?:$/.test(location.protocol)&&location.hostname!=="localhost"&&location.hostname!=="127.0.0.1";
+ return (web?location.origin+location.pathname:"https://naveendondla4-dot.github.io/Ntalk5/")+"?reel="+id;
+}
+function reelShareText(r){
+ const name=r.full_name||r.username||"NTalk";
+ return `🎬 Reel by ${name}${r.caption?": "+String(r.caption).slice(0,60):""}\n${reelLink(r.id)}`;
+}
+const reelPrev=t=>(typeof t==="string"&&/[?&]reel=[0-9a-fA-F-]{36}/.test(t))?"🎬 Reel":t;
+function openReelById(id){
+ state.reelFocus=id;state.reelTab="foryou";state.activeChat=null;
+ if(state.page==="shorts"&&state.shortsMounted){document.getElementById("rt-foryou")?.classList.add("on");document.getElementById("rt-following")?.classList.remove("on");initShorts()}
+ else openShorts();
+}
+function openReelShare(id){
+ const r=(state.shortsList||[]).find(x=>x.id===id);if(!r)return;
+ closeModal();
+ const rows=(state.chats||[]).map((c,i)=>isSecret(c.id)?"":`<div class="pick-row"><span class="grow"><b>${esc(c.name||"Chat")}</b></span><button class="m-ok" id="rsb-${i}" onclick="sendReelToChat('${id}',${i})">Send</button></div>`).join("")||`<div class="empty-small">No chats yet.</div>`;
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back over-story" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>Share reel</h3><div class="pick-list">${rows}</div><div class="modal-actions"><button class="m-cancel" onclick="copyReelLink('${id}')">Copy link</button>${navigator.share?`<button class="m-cancel" onclick="nativeShareReel('${id}')">More…</button>`:""}<button class="m-ok" onclick="closeModal()">Done</button></div></div></div>`);
+}
+async function sendReelToChat(id,idx){
+ const c=state.chats[idx],r=(state.shortsList||[]).find(x=>x.id===id);if(!c||!r)return;
+ const btn=document.getElementById("rsb-"+idx);if(btn){btn.disabled=true;btn.textContent="Sending…"}
+ const {data,error}=await sb.from("messages").insert({chat_id:c.id,sender_id:uid(),receiver_id:c.is_group?null:c.user_id,content:reelShareText(r),message_type:"text"}).select().single();
+ if(error){if(btn){btn.disabled=false;btn.textContent="Send"}return alert(error.message)}
+ c.msg="🎬 Reel";c.time=data.created_at;c.hasMsg=true;
+ if(btn)btn.textContent="Sent ✓";
+ pushNotify({type:"message",message_id:data.id});
+}
+async function copyReelLink(id){
+ const t=reelLink(id);
+ try{await navigator.clipboard.writeText(t)}catch{const x=document.createElement("textarea");x.value=t;document.body.appendChild(x);x.select();try{document.execCommand("copy")}catch{}x.remove()}
+ showToast("Reels","Link copied","");
+}
+function nativeShareReel(id){
+ const r=(state.shortsList||[]).find(x=>x.id===id);if(!r)return;
+ navigator.share({title:"NTalk Reel",text:reelShareText(r).split("\n")[0],url:reelLink(id)}).catch(()=>{});
+}
 function shortItem(r){
  const name=r.full_name||r.username;
- return `<div class="short" data-sid="${r.id}"><video class="short-video" src="${esc(r._url||"")}" loop playsinline preload="metadata" onclick="toggleShortPlay(this)" onerror="shortVideoError('${r.id}')"></video><div class="short-shade"></div><div class="short-info"><div class="short-user">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></div>${r.caption?`<p>${esc(r.caption)}</p>`:""}</div><div class="short-actions"><button id="sl-${r.id}" class="${r.liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",!!r.liked)}<span>${r.likes}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="sc-${r.id}">${r.comments}</span></button><button class="short-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button>${r.user_id===uid()?`<button onclick="deleteShort('${r.id}')">${ico("trash")}</button>`:""}</div></div>`;
+ return `<div class="short" data-sid="${r.id}"><video class="short-video" src="${esc(r._url||"")}" loop playsinline preload="metadata" onclick="toggleShortPlay(this)" onerror="shortVideoError('${r.id}')"></video><div class="short-shade"></div><div class="short-info"><div class="short-user">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b>${r.user_id!==uid()?`<button class="reel-follow ${isFollowing(r.user_id)?"on":""}" data-fuid="${r.user_id}" onclick="toggleFollow('${r.user_id}')">${isFollowing(r.user_id)?"Following":"Follow"}</button>`:""}</div>${r.caption?`<p>${esc(r.caption)}</p>`:""}</div><div class="short-actions"><button id="sl-${r.id}" class="${r.liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",!!r.liked)}<span>${r.likes}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="sc-${r.id}">${r.comments}</span></button><button onclick="openReelShare('${r.id}')">${ico("send")}<span>Share</span></button><button class="short-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button>${r.user_id===uid()?`<button onclick="deleteShort('${r.id}')">${ico("trash")}</button>`:""}</div></div>`;
 }
 function setupShortsObserver(){
  const box=document.getElementById("shortsScroll");if(!box)return;
@@ -1741,7 +1853,7 @@ async function deleteShortComment(cid,id){
 }
 async function deleteShort(id){
  const r=(state.shortsList||[]).find(x=>x.id===id);if(!r||r.user_id!==uid())return;
- if(!confirm("Delete this short?"))return;
+ if(!confirm("Delete this reel?"))return;
  const {error}=await sb.from("shorts").delete().eq("id",id);
  if(error)return alert(error.message);
  sb.storage.from("ntalk-media").remove([r.video_path]).then(()=>{},()=>{});
@@ -1756,7 +1868,7 @@ async function shortVideoError(id){
 }
 function openShortUpload(){
  closeModal();state.shUp=null;
- document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back over-story" onclick="if(event.target===this)closeShortUpload()"><div class="modal"><h3>New short</h3><label class="st-big">${ico("film")}<span id="shFileName">Choose a video</span><input type="file" accept="video/*" hidden onchange="stageShort(this.files[0])"></label><video id="shPrev" class="st-preview" controls playsinline style="display:none"></video><input id="shCap" class="m-input" maxlength="150" placeholder="Write a caption..."><p id="shStatus" class="muted" style="display:none"></p><p class="muted">Up to 2 minutes and 50 MB.</p><div class="modal-actions"><button class="m-cancel" onclick="closeShortUpload()">Cancel</button><button id="shPost" class="m-ok" onclick="postShort()">Post</button></div></div></div>`);
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back over-story" onclick="if(event.target===this)closeShortUpload()"><div class="modal"><h3>New reel</h3><label class="st-big">${ico("film")}<span id="shFileName">Choose a video</span><input type="file" accept="video/*" hidden onchange="stageShort(this.files[0])"></label><video id="shPrev" class="st-preview" controls playsinline style="display:none"></video><input id="shCap" class="m-input" maxlength="150" placeholder="Write a caption..."><p id="shStatus" class="muted" style="display:none"></p><p class="muted">Up to 2 minutes and 50 MB.</p><div class="modal-actions"><button class="m-cancel" onclick="closeShortUpload()">Cancel</button><button id="shPost" class="m-ok" onclick="postShort()">Post</button></div></div></div>`);
 }
 function closeShortUpload(){if(state.shUp&&state.shUp.url)URL.revokeObjectURL(state.shUp.url);state.shUp=null;closeModal()}
 function setShStatus(msg,isErr){const el=document.getElementById("shStatus");if(!el)return;el.textContent=msg||"";el.style.display=msg?"block":"none";el.style.color=isErr?"var(--danger)":"var(--muted)"}
@@ -1775,7 +1887,7 @@ async function stageShort(file){
  try{
   const m=await videoMeta(file);
   duration=m.duration;
-  if(duration>121)return setShStatus("Shorts can be up to 2 minutes. This one is "+Math.round(duration)+" s.",true);
+  if(duration>121)return setShStatus("Reels can be up to 2 minutes. This one is "+Math.round(duration)+" s.",true);
  }catch(e){note="Preview not available on this phone, but you can still tap Post."}
  if(state.shUp&&state.shUp.url)URL.revokeObjectURL(state.shUp.url);
  const url=URL.createObjectURL(file);
@@ -1796,12 +1908,12 @@ async function postShort(){
   setShStatus("Uploading video… please wait, do not close the app.");
   const up=await sb.storage.from("ntalk-media").upload(path,u.file,{contentType:u.mime,upsert:false});
   if(up.error)throw new Error("Upload failed: "+up.error.message);
-  setShStatus("Saving short…");
+  setShStatus("Saving reel…");
   const caption=(document.getElementById("shCap")?.value||"").trim()||null;
   const {error}=await sb.from("shorts").insert({user_id:uid(),video_path:path,caption});
   if(error){sb.storage.from("ntalk-media").remove([path]).then(()=>{},()=>{});throw new Error("Save failed: "+error.message)}
   closeShortUpload();
-  showToast("Shorts","Posted","");
+  showToast("Reels","Posted","");
   initShorts();
  }catch(e){reset();setShStatus(e.message||String(e),true)}
 }
@@ -1921,7 +2033,7 @@ async function deleteNote(){
  closeModal();await loadNotes();render();
 }
 /* =====================  PHONE BACK BUTTON (layers)  ===================== */
-const APP_VERSION="2026-10-14-a";
+const APP_VERSION="2026-12-01-a";
 const nav={depth:0,guard:false,busy:false,timer:null,noClickUntil:0,native:false};
 function nativeApp(){
  try{const C=window.Capacitor;if(C&&typeof C.isNativePlatform==="function"&&C.isNativePlatform()&&C.Plugins&&C.Plugins.App)return C.Plugins.App}catch{}
@@ -2133,7 +2245,7 @@ function profileView(){
  const u=state.user||{};
  const photo=u.avatar_url?`<img src="${esc(u.avatar_url)}" alt="">`:esc(avatarName(meName()));
  const row=(fn,icon,title,sub)=>`<button class="pf-row" onclick="${fn}"><span class="pf-ic">${ico(icon)}</span><span class="pf-tx"><b>${title}</b>${sub?`<small>${sub}</small>`:""}</span><span class="pf-chev">›</span></button>`;
- return `<section class="full-page profile pf"><div class="pf-hero"><label class="pf-photo" title="Change photo">${photo}<span class="pf-cam">${ico("camera")}</span><input type="file" accept="image/*" hidden onchange="changeAvatar(this.files[0])"></label><h2>${esc(meName())}</h2><p class="pf-user">${esc(u.username||"@user")}</p><p class="pf-mail">${esc(u.email||"")}</p><div class="pf-actions"><button onclick="editProfile()">${ico("user")}<span>Edit profile</span></button><button onclick="openNoteComposer()">${ico("music")}<span>Note</span></button><button onclick="openStatusComposer()">${ico("camera")}<span>Status</span></button></div></div><div class="pf-card">${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("editProfile()","user","Edit profile","Name and username")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button></section>`;
+ return `<section class="full-page profile pf"><div class="pf-hero"><label class="pf-photo" title="Change photo">${photo}<span class="pf-cam">${ico("camera")}</span><input type="file" accept="image/*" hidden onchange="changeAvatar(this.files[0])"></label><h2>${esc(meName())}</h2><p class="pf-user">${esc(u.username||"@user")}</p><p class="pf-mail">${esc(u.email||"")}</p><p class="pf-follow" id="pfFollow"></p><div class="pf-actions"><button onclick="editProfile()">${ico("user")}<span>Edit profile</span></button><button onclick="openNoteComposer()">${ico("music")}<span>Note</span></button><button onclick="openStatusComposer()">${ico("camera")}<span>Status</span></button></div></div><div class="pf-card">${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("editProfile()","user","Edit profile","Name and username")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button></section>`;
 }
 /* =====================  DISAPPEARING MESSAGES + DELETE FOR EVERYONE  ===================== */
 const DISAPPEAR_OPTS=[[0,"Off"],[5,"5 seconds"],[10,"10 seconds"],[300,"5 minutes"],[86400,"24 hours"]];
@@ -2461,6 +2573,7 @@ function render(){
  const _mm=document.getElementById("messages");if(_mm){if(_near||state.forceScroll)_mm.scrollTop=_mm.scrollHeight;else _mm.scrollTop=_st}
  {const small=window.matchMedia&&window.matchMedia("(max-width:700px)").matches;const sbEl=app.querySelector(".sidebar"),mnEl=app.querySelector(".main"),shEl=app.querySelector(".shorts");if(sbEl)sbEl.style.display=(hideNav&&small)?"none":"";if(mnEl)mnEl.style.height=(hideNav&&small)?"100dvh":"";if(shEl)shEl.style.height="100dvh"}
  if(state.page==="shorts"){if(!state.shortsMounted){state.shortsMounted=true;initShorts()}}else state.shortsMounted=false;
+ if(state.page==="profile")loadFollowStats();
  state.forceScroll=false;
  scheduleDisappear();
  syncNav();
@@ -2476,6 +2589,8 @@ window.addEventListener("load",async()=>{
  injectCriticalCss();
  document.addEventListener("visibilitychange",()=>{if(!state.user)return;rawTouch();if(document.hidden){clearTimeout(state._lockT);state._lockT=setTimeout(()=>{if(state.secretUnlocked||state.secretOpen)lockSecret()},60000)}else clearTimeout(state._lockT);if(!document.hidden){const c=state.chats[state.activeChat];if(c){c.unread=0;if(!c.is_group)markSeen(c.id)}updateBadge()}});
  window.addEventListener("pagehide",()=>{if(state.user)rawTouch()});
+ const _lp=new URLSearchParams(location.search),_fromLink=!!(_lp.get("call")||_lp.get("chat")||_lp.get("gcall")||_lp.get("reel"));
  if(hasSupabase){const {data}=await sb.auth.getSession();if(data.session&&!recoveryMode){await loadProfile(data.session.user);await initBackend()}}
+ if(state.user&&!recoveryMode&&!state.user.needsSetup&&!_fromLink&&state.activeChat===null){state.page="shorts";state.shortsMounted=false;state.shortsMuted=true;state.shortsBlocked=false}
  render();
 });
