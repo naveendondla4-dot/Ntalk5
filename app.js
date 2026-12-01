@@ -1723,7 +1723,7 @@ async function toggleFollow(id){
 }
 async function loadFollowStats(){
  if(!hasSupabase||!uid())return;
- const paint=()=>{const el=document.getElementById("pfFollow");const st=state.followStats;if(el&&st)el.innerHTML=`<b>${st.followers}</b> followers · <b>${st.following}</b> following`};
+ const paint=()=>{const el=document.getElementById("pfFollow");const st=state.followStats;if(el&&st)el.innerHTML=`<a onclick="openFollowList('followers')"><b>${st.followers}</b> followers</a> · <a onclick="openFollowList('following')"><b>${st.following}</b> following</a>`};
  paint();
  if(Date.now()-(state.followStatsAt||0)<30000)return;
  state.followStatsAt=Date.now();
@@ -1731,6 +1731,30 @@ async function loadFollowStats(){
  if(a.error||b.error){state.followStatsAt=0;return}
  state.followStats={followers:a.count||0,following:b.count||0};
  paint();
+}
+/* ---- follow page (modal): Followers | Following | People ---- */
+async function openFollowList(tab){
+ closeModal();state.flTab=tab||"followers";
+ if(!state.following)await loadFollowing();
+ const T=(k,l)=>`<button id="fl-${k}" class="${state.flTab===k?"on":""}" onclick="setFollowTab('${k}')">${l}</button>`;
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back over-story" onclick="if(event.target===this)closeModal()"><div class="modal"><div class="fl-tabs">${T("followers","Followers")}${T("following","Following")}${T("people","People")}</div><div id="flList" class="pick-list"><div class="empty-small">Loading…</div></div><div class="modal-actions"><button class="m-ok" onclick="closeModal()">Done</button></div></div></div>`);
+ await renderFollowList();
+}
+function setFollowTab(t){state.flTab=t;["followers","following","people"].forEach(k=>document.getElementById("fl-"+k)?.classList.toggle("on",k===t));renderFollowList()}
+async function renderFollowList(){
+ const tab=state.flTab,el=document.getElementById("flList");if(!el)return;
+ let ids=[];
+ if(tab==="people")ids=(state.people||[]).map(p=>p.id);
+ else{
+  const q=tab==="followers"?sb.from("follows").select("follower_id").eq("following_id",uid()):sb.from("follows").select("following_id").eq("follower_id",uid());
+  const {data,error}=await q;
+  if(state.flTab!==tab||!document.getElementById("flList"))return;
+  if(error){el.innerHTML=`<div class="empty-small">${esc(error.message)}<br>Run supabase_reels.sql first.</div>`;return}
+  ids=(data||[]).map(r=>tab==="followers"?r.follower_id:r.following_id);
+ }
+ const byId=new Map((state.people||[]).map(p=>[p.id,p]));
+ const rows=ids.map(id=>byId.get(id)).filter(Boolean).map(p=>{const n=p.display_name||p.full_name||p.username;return `<div class="pick-row">${avatarBox(n,p.avatar_url,"sm")}<span class="grow"><b>${esc(n)}</b><br><small>@${esc(p.username||"")}</small></span><button class="reel-follow ${isFollowing(p.id)?"on":""}" data-fuid="${p.id}" onclick="toggleFollow('${p.id}')">${isFollowing(p.id)?"Following":"Follow"}</button></div>`}).join("");
+ el.innerHTML=rows||`<div class="empty-small">${tab==="followers"?"No followers yet.":tab==="following"?"You are not following anyone yet. Open the People tab.":"No people found."}</div>`;
 }
 /* ---- share ---- */
 function reelLink(id){
@@ -2245,7 +2269,7 @@ function profileView(){
  const u=state.user||{};
  const photo=u.avatar_url?`<img src="${esc(u.avatar_url)}" alt="">`:esc(avatarName(meName()));
  const row=(fn,icon,title,sub)=>`<button class="pf-row" onclick="${fn}"><span class="pf-ic">${ico(icon)}</span><span class="pf-tx"><b>${title}</b>${sub?`<small>${sub}</small>`:""}</span><span class="pf-chev">›</span></button>`;
- return `<section class="full-page profile pf"><div class="pf-hero"><label class="pf-photo" title="Change photo">${photo}<span class="pf-cam">${ico("camera")}</span><input type="file" accept="image/*" hidden onchange="changeAvatar(this.files[0])"></label><h2>${esc(meName())}</h2><p class="pf-user">${esc(u.username||"@user")}</p><p class="pf-mail">${esc(u.email||"")}</p><p class="pf-follow" id="pfFollow"></p><div class="pf-actions"><button onclick="editProfile()">${ico("user")}<span>Edit profile</span></button><button onclick="openNoteComposer()">${ico("music")}<span>Note</span></button><button onclick="openStatusComposer()">${ico("camera")}<span>Status</span></button></div></div><div class="pf-card">${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("editProfile()","user","Edit profile","Name and username")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button></section>`;
+ return `<section class="full-page profile pf"><div class="pf-hero"><label class="pf-photo" title="Change photo">${photo}<span class="pf-cam">${ico("camera")}</span><input type="file" accept="image/*" hidden onchange="changeAvatar(this.files[0])"></label><h2>${esc(meName())}</h2><p class="pf-user">${esc(u.username||"@user")}</p><p class="pf-mail">${esc(u.email||"")}</p><p class="pf-follow" id="pfFollow"></p><div class="pf-actions"><button onclick="editProfile()">${ico("user")}<span>Edit profile</span></button><button onclick="openNoteComposer()">${ico("music")}<span>Note</span></button><button onclick="openStatusComposer()">${ico("camera")}<span>Status</span></button></div></div><div class="pf-card">${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("editProfile()","user","Edit profile","Name and username")}${row("openFollowList('people')","users","Followers & following","Find people and follow them")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button></section>`;
 }
 /* =====================  DISAPPEARING MESSAGES + DELETE FOR EVERYONE  ===================== */
 const DISAPPEAR_OPTS=[[0,"Off"],[5,"5 seconds"],[10,"10 seconds"],[300,"5 minutes"],[86400,"24 hours"]];

@@ -702,3 +702,10 @@ body.call-bar .toast{top:calc(var(--cbh) + 8px)}
 .reel-follow.on{background:rgba(255,255,255,.2);border-color:rgba(255,255,255,.5)}
 .pf-follow{margin:4px 0 10px;font-size:14px;opacity:.85}
 .reel-link{display:inline-block;font-weight:600;text-decoration:underline}
+
+.pf-follow a{cursor:pointer;text-decoration:underline}
+.fl-tabs{display:flex;gap:6px;margin-bottom:10px}
+.fl-tabs button{flex:1;padding:8px 4px;border-radius:10px;border:1px solid rgba(127,127,127,.5);background:transparent;color:inherit;opacity:.65;font-size:13px}
+.fl-tabs button.on{opacity:1;font-weight:700;background:rgba(127,127,127,.22)}
+.pick-row .reel-follow{color:inherit;border-color:currentColor;margin-left:8px}
+.pick-row .reel-follow.on{opacity:.7}
