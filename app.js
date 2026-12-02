@@ -115,7 +115,7 @@ async function logout(){
  try{if(state.channel)await sb.removeChannel(state.channel);if(state.presence)await sb.removeChannel(state.presence);if(state.signal)await sb.removeChannel(state.signal);if(state.typingCh)await sb.removeChannel(state.typingCh);await unregisterPush();await sb.auth.signOut();}catch{}
  clearInterval(state.lsTimer);state.lsTimer=null;state.pushActive=false;state.replyTo=null;state.statuses=[];state.statusMine=null;stopRing();
  state.channel=null;state.channelUser=null;state.typingCh=null;state.typingUser=null;state.presence=null;state.signal=null;state.activeChat=null;state.page="chats";state.chatTab="chats";
- state.user=null; state.chats=[]; state.people=[]; state.messages=[]; localStorage.removeItem("ntalk_user"); endCall(false); leaveGroupCall(false); dismissGroupInvite(); state.loginStep="home"; state.callLogs=[]; state.prefs=new Map(); state.notes=new Map(); state.secretIds=new Set(); state.secretUnlocked=false; state.secretOpen=false; state.hasSecretPin=null; state.shortsMounted=false; state.searchResults=[]; state.peopleQuery=""; render();
+ state.user=null; state.chats=[]; state.people=[]; state.messages=[]; localStorage.removeItem("ntalk_user"); endCall(false); leaveGroupCall(false); dismissGroupInvite(); state.loginStep="home"; state.callLogs=[]; state.prefs=new Map(); state.notes=new Map(); state.secretIds=new Set(); state.secretUnlocked=false; state.secretOpen=false; state.hasSecretPin=null; state.following=null;state.followingLoaded=false;state.followStats=null;state.pfGridHtml=null;state.pfGridAt=0; state.shortsMounted=false; state.searchResults=[]; state.peopleQuery=""; render();
 }
 function setTheme(t){state.theme=t;localStorage.setItem("ntalk_theme",t);render()}
 function toggleTheme(){setTheme(state.theme==="dark"?"light":"dark")}
@@ -224,12 +224,14 @@ function conversation(){
  if(!c)return `<div class="empty"><div class="logo">N</div><h2>Choose a chat</h2><p>Open People to start a private chat.</p></div>`;
  const sub=convStatusText(c);
  const calls=c.is_group?`<button onclick="startGroupCall('voice')" title="Group voice call">${ico("phone")}</button><button onclick="startGroupCall('video')" title="Group video call">${ico("video")}</button>`:`<button onclick="startCall('voice')">${ico("phone")}</button><button onclick="startCall('video')">${ico("video")}</button>`;
+ const fbtn=(!c.is_group&&c.user_id&&state.followingLoaded&&!isFollowing(c.user_id))?`<button class="ig-btn mini" data-fuid="${c.user_id}" onclick="event.stopPropagation();toggleFollow('${c.user_id}')">Follow</button>`:"";
+ const gate=msgLocked(c)?`<div class="follow-gate"><span>Follow <b>${esc(c.name)}</b> to send messages</span><button class="ig-btn" data-fuid="${c.user_id}" onclick="toggleFollow('${c.user_id}')">Follow</button></div>`:null;
  const rb=state.replyTo?`<div class="reply-bar"><div class="rb-body"><b>${esc(state.replyTo.name)}</b><span>${esc(state.replyTo.text)}</span></div><button type="button" onclick="cancelReply()">✕</button></div>`:"";
  return `<section class="conversation"><header class="chat-head" onclick="headClick(event)"><button class="mobile-back" onclick="state.activeChat=null;render()">‹</button>
  ${c.is_group?`<div class="avatar group">${ico("users")}</div>`:avatarBox(c.name,c.avatar_url,c.online?"online":"")}<div class="hd-name"><b>${esc(c.name)}${c.disappear?` <span class="vanish-badge">⏱ ${disappearLabel(c.disappear)}</span>`:""}</b><small>${esc(sub)}</small></div>
- <div class="head-actions">${calls}<button onclick="chatInfo()">${ico("more")}</button></div></header>
+ <div class="head-actions">${fbtn}${calls}<button onclick="chatInfo()">${ico("more")}</button></div></header>
  <div id="messages" class="messages">${state.messages.map(messageBubble).join("")||`<div class="empty-chat">No messages yet. Say hello 👋</div>`}${typingBubble(c)}</div>
- ${rb}<form class="composer" onsubmit="sendMessage(event)"><button type="button" onclick="emoji()">${ico("smile")}</button><input id="msg" autocomplete="off" placeholder="Type a message..." oninput="typingChanged(this.value)"><label class="attach" title="Attach">${ico("attach")}<input id="file" type="file" hidden onchange="uploadMedia(this.files[0])"></label><button class="send" type="submit">${ico("send")}</button></form>
+ ${rb}${gate||`<form class="composer" onsubmit="sendMessage(event)"><button type="button" onclick="emoji()">${ico("smile")}</button><input id="msg" autocomplete="off" placeholder="Type a message..." oninput="typingChanged(this.value)"><label class="attach" title="Attach">${ico("attach")}<input id="file" type="file" hidden onchange="uploadMedia(this.files[0])"></label><button class="send" type="submit">${ico("send")}</button></form>`}
  </section>`;
 }
 function messageBubble(m){
@@ -287,6 +289,7 @@ async function sendMessage(e){
  e.preventDefault();
  const input=document.getElementById("msg"), text=input.value.trim(), c=state.chats[state.activeChat];
  if(!text||!c)return;
+ if(msgLocked(c)){alert("Follow "+c.name+" to send messages");return}
  const reply=state.replyTo;
  const {data,error}=await sb.from("messages").insert({chat_id:c.id,sender_id:uid(),receiver_id:c.is_group?null:c.user_id,content:text,message_type:"text",reply_to:reply?reply.id:null}).select().single();
  if(error)return alert(error.message);
@@ -300,6 +303,7 @@ function emoji(){const i=document.getElementById("msg");if(i){i.value+=" 😊";i
 
 async function uploadMedia(file){
  const c=state.chats[state.activeChat];if(!file||!c)return;
+ if(msgLocked(c)){alert("Follow "+c.name+" to send messages");return}
  const path=`${uid()}/${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,"_")}`;
  const {error}=await sb.storage.from("ntalk-media").upload(path,file,{contentType:file.type||"application/octet-stream",upsert:false});
  if(error)return alert(error.message);
@@ -1015,11 +1019,12 @@ async function announceReady(callerId){
 }
 function handleLaunchParams(){
  const q=new URLSearchParams(location.search);
- const call=q.get("call"),chat=q.get("chat"),gcall=q.get("gcall"),from=q.get("from"),t=Number(q.get("t")||0),reel=q.get("reel");
- if(!call&&!chat&&!gcall&&!reel)return;
+ const call=q.get("call"),chat=q.get("chat"),gcall=q.get("gcall"),from=q.get("from"),t=Number(q.get("t")||0),reel=q.get("reel"),prof=q.get("profile");
+ if(!call&&!chat&&!gcall&&!reel&&!prof)return;
  history.replaceState(null,"",location.pathname+location.hash);
  if(chat)openChatById(chat);
  if(reel&&/^[0-9a-fA-F-]{36}$/.test(reel))openReelById(reel);
+ if(prof&&/^[0-9a-fA-F-]{36}$/.test(prof))openIgProfile(prof);
  if(call&&Date.now()-t<60000)announceReady(call);
  if(gcall&&from&&Date.now()-t<60000)announceGroupReady(from,gcall);
 }
@@ -1477,7 +1482,7 @@ const EXTRA_ICONS={
  speaker:'<path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="M16.5 8.5a5 5 0 0 1 0 7M19 6a8.5 8.5 0 0 1 0 12"/>',
  mute:'<path d="M4 9v6h4l5 4V5L8 9H4Z"/><path d="m17 9 4 6M21 9l-4 6"/>',
  lock:'<rect x="5" y="11" width="14" height="9" rx="2"/><path d="M8 11V8a4 4 0 0 1 8 0v3"/>',
- film:'<rect x="4" y="3" width="16" height="18" rx="3"/><path d="m10 9 5 3-5 3V9Z"/>',
+ gear:'<circle cx="12" cy="12" r="3"/><path d="M12 3v2.5M12 18.5V21M3 12h2.5M18.5 12H21M5.6 5.6l1.8 1.8M16.6 16.6l1.8 1.8M5.6 18.4l1.8-1.8M16.6 7.4l1.8-1.8"/>',film:'<rect x="4" y="3" width="16" height="18" rx="3"/><path d="m10 9 5 3-5 3V9Z"/>',
  heart:'<path d="M12 20s-7-4.4-7-10a4 4 0 0 1 7-2.5A4 4 0 0 1 19 10c0 5.6-7 10-7 10Z"/>',
  comment:'<path d="M20 12a8 8 0 0 1-8 8H5l1.5-3A8 8 0 1 1 20 12Z"/>',
  trash:'<path d="M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13"/>',
@@ -1637,23 +1642,55 @@ async function stageVideo(file){
 const shortsMuted=()=>state.shortsMuted===true;
 function openShorts(){state.page="shorts";state.activeChat=null;state.shortsMounted=false;state.shortsMuted=!!(state.call||state.gcall);state.shortsBlocked=false;render()}
 const reelTab=()=>state.reelTab==="following"?"following":"foryou";
-function shortsView(){const t=reelTab();return `<section class="shorts"><header class="shorts-head"><button class="round" onclick="leaveShorts()" title="Back">‹</button><div class="reel-tabs"><button id="rt-foryou" class="${t==="foryou"?"on":""}" onclick="setReelTab('foryou')">For You</button><button id="rt-following" class="${t==="following"?"on":""}" onclick="setReelTab('following')">Following</button></div><button class="round" onclick="openShortUpload()" title="Upload a reel">${ico("plus")}</button></header><div id="shortsScroll" class="shorts-scroll"></div></section>`}
+function shortsView(){const t=reelTab();return `<section class="shorts reels-home"><header class="shorts-head"><button class="round" onclick="leaveShorts()" title="Back">‹</button><div class="reel-tabs"><button id="rt-foryou" class="${t==="foryou"?"on":""}" onclick="setReelTab('foryou')">For You</button><button id="rt-following" class="${t==="following"?"on":""}" onclick="setReelTab('following')">Following</button></div><button class="round" onclick="openShortUpload()" title="Upload a reel">${ico("plus")}</button></header><div id="reelGrid" class="reel-grid"></div><div id="reelMore" class="reel-more"></div><div id="reelViewer" class="reel-viewer"><button class="round rv-back" onclick="closeReelViewer()" title="Back">‹</button><div id="shortsScroll" class="shorts-scroll"></div></div></section>`}
 const isFollowing=id=>!!(state.following&&state.following.has(id));
 async function loadFollowing(){
  if(!hasSupabase||!uid())return;
  const {data,error}=await sb.from("follows").select("following_id").eq("follower_id",uid());
  if(error){console.warn("follows",error);return}
- state.following=new Set((data||[]).map(r=>r.following_id));
+ state.following=new Set((data||[]).map(r=>r.following_id));state.followingLoaded=true;
 }
 async function initShorts(){
  const gen=state.reelGen=(state.reelGen||0)+1;
+ closeReelViewer();
  state.shortsList=[];state.shortsEnd=false;state.shortsLoading=false;state.shortsCursor=null;
- if(state.shortsObs){state.shortsObs.disconnect();state.shortsObs=null}
- const box=document.getElementById("shortsScroll");if(!box)return;
- box.innerHTML=`<div class="short-msg">Loading reels…</div>`;
+ const grid=document.getElementById("reelGrid");if(!grid)return;
+ grid.innerHTML=`<div class="reel-empty">Loading reels…</div>`;
  await loadFollowing();
  if(gen!==state.reelGen)return;
  await loadMoreShorts(true);
+ setupGridObserver();
+}
+const reelTile=r=>`<div class="rg-tile" data-sid="${r.id}" onclick="openReelViewer('${r.id}')"><video src="${esc(r._url||"")}#t=0.1" muted playsinline preload="metadata"></video><span class="rg-meta">${ico("heart")}${r.likes||0}</span></div>`;
+function setupGridObserver(){
+ const root=document.querySelector(".reels-home"),sen=document.getElementById("reelMore");if(!root||!sen)return;
+ if(state.gridObs)state.gridObs.disconnect();
+ state.gridObs=new IntersectionObserver(es=>{if(es.some(e=>e.isIntersecting))loadMoreShorts()},{root,rootMargin:"600px"});
+ state.gridObs.observe(sen);
+}
+function reelFill(){
+ const sen=document.getElementById("reelMore"),root=document.querySelector(".reels-home");
+ if(!sen||!root||state.shortsEnd||state.shortsLoading||state.page!=="shorts")return;
+ if(sen.getBoundingClientRect().top<root.getBoundingClientRect().bottom+500)loadMoreShorts();
+}
+function openReelViewer(id){
+ const v=document.getElementById("reelViewer"),box=document.getElementById("shortsScroll");if(!v||!box)return;
+ const idx=(state.shortsList||[]).findIndex(r=>r.id===id);if(idx<0)return;
+ if(state.shortsObs){state.shortsObs.disconnect();state.shortsObs=null}
+ box.innerHTML=state.shortsList.map(shortItem).join("");
+ v.classList.add("show");state.reelMode="viewer";
+ box.scrollTop=idx*box.clientHeight;
+ setupShortsObserver();
+ syncNav();
+}
+function closeReelViewer(){
+ const v=document.getElementById("reelViewer"),was=!!(v&&v.classList.contains("show"));
+ pauseShorts();
+ if(state.shortsObs){state.shortsObs.disconnect();state.shortsObs=null}
+ const box=document.getElementById("shortsScroll");if(box)box.innerHTML="";
+ if(v)v.classList.remove("show");
+ state.reelMode="grid";
+ if(was)syncNav();
 }
 function setReelTab(t){
  if(reelTab()===t)return;
@@ -1692,69 +1729,167 @@ async function loadMoreShorts(first=false){
  }
  state.shortsCursor=cursor;
  state.shortsLoading=false;
- const box=document.getElementById("shortsScroll");if(!box||state.page!=="shorts")return;
- if(error){box.innerHTML=`<div class="short-msg">Could not load reels.<br><small>${esc(error.message)}</small></div>`;return}
+ const grid=document.getElementById("reelGrid");if(!grid||state.page!=="shorts")return;
+ if(error){if(first)grid.innerHTML=`<div class="reel-empty">Could not load reels.<br><small>${esc(error.message)}</small></div>`;return}
+ let autoOpen=null;
  if(first&&state.reelFocus&&!fol){
-  const fid=state.reelFocus;state.reelFocus=null;
+  const fid=state.reelFocus;state.reelFocus=null;autoOpen=fid;
   const fr=await fetchReelRow(fid);
   if(gen!==state.reelGen)return;
   if(fr){rows=rows.filter(r=>r.id!==fid);rows.unshift(fr)}
  }
  await Promise.all(rows.map(async r=>{r._url=await signedUrl(r.video_path)}));
  if(gen!==state.reelGen)return;
- if(first)box.innerHTML="";
- if(first&&!rows.length){box.innerHTML=fol?`<div class="short-msg">No reels from people you follow yet.<br>Follow people from the For You tab.</div>`:`<div class="short-msg">No reels yet.<br>Tap + to upload the first one.</div>`;return}
- rows.forEach(r=>{state.shortsList.push(r);box.insertAdjacentHTML("beforeend",shortItem(r))});
- setupShortsObserver();
+ if(first)grid.innerHTML="";
+ if(first&&!rows.length){grid.innerHTML=fol?`<div class="reel-empty">No reels from people you follow yet.<br>Follow people from the For You tab.</div>`:`<div class="reel-empty">No reels yet.<br>Tap + to upload the first one.</div>`;return}
+ const box=document.getElementById("shortsScroll"),inViewer=state.reelMode==="viewer"&&box;
+ rows.forEach(r=>{state.shortsList.push(r);grid.insertAdjacentHTML("beforeend",reelTile(r));if(inViewer)box.insertAdjacentHTML("beforeend",shortItem(r))});
+ if(inViewer)setupShortsObserver();
+ if(autoOpen)openReelViewer(autoOpen);
+ setTimeout(reelFill,60);
 }
 /* ---- follow ---- */
-function paintFollow(id){document.querySelectorAll(`.reel-follow[data-fuid="${id}"]`).forEach(b=>{const f=isFollowing(id);b.classList.toggle("on",f);b.textContent=f?"Following":"Follow"})}
+const REQUIRE_FOLLOW_TO_MESSAGE=true;
+const msgLocked=c=>REQUIRE_FOLLOW_TO_MESSAGE&&!!c&&!c.is_group&&!!c.user_id&&!!state.followingLoaded&&!isFollowing(c.user_id);
+function paintFollow(id){document.querySelectorAll(`[data-fuid="${id}"]`).forEach(b=>{const f=isFollowing(id);b.classList.toggle("on",f);b.textContent=f?"Following":"Follow"})}
+function chatRefresh(id){const c=state.chats[state.activeChat];if(c&&!c.is_group&&c.user_id===id&&state.page==="chats")render()}
 async function toggleFollow(id){
  if(!id||id===uid())return;
  if(!state.following)state.following=new Set();
  const want=!state.following.has(id);
  if(want)state.following.add(id);else state.following.delete(id);
- paintFollow(id);state.followStatsAt=0;
+ paintFollow(id);state.followStatsAt=0;chatRefresh(id);
  const {error}=want?await sb.from("follows").insert({follower_id:uid(),following_id:id}):await sb.from("follows").delete().eq("follower_id",uid()).eq("following_id",id);
  if(error&&error.code!=="23505"){
   if(want)state.following.delete(id);else state.following.add(id);
-  paintFollow(id);console.warn(error);alert("Could not update follow: "+error.message);
+  paintFollow(id);chatRefresh(id);console.warn(error);alert("Could not update follow: "+error.message);return;
  }
+ afterFollowChange();
 }
+async function afterFollowChange(){
+ if(document.getElementById("igPage")&&state.igUser){const st=await igLoadCounts(state.igUser);paintStats("igo-",st)}
+ if(state.page==="profile")loadFollowStats();
+}
+/* ---- instagram-style profile + follow pages ---- */
+async function igLoadCounts(id){
+ const [a,b,c]=await Promise.all([
+  sb.from("shorts").select("id",{count:"exact",head:true}).eq("user_id",id),
+  sb.from("follows").select("follower_id",{count:"exact",head:true}).eq("following_id",id),
+  sb.from("follows").select("following_id",{count:"exact",head:true}).eq("follower_id",id)]);
+ return {reels:a.count||0,followers:b.count||0,following:c.count||0,err:!!(a.error&&b.error&&c.error)};
+}
+async function igLoadGrid(id){
+ let rows;
+ const {data,error}=await sb.from("shorts").select("id,user_id,video_path,created_at").eq("user_id",id).order("created_at",{ascending:false}).limit(60);
+ if(!error)rows=data||[];
+ else{
+  rows=[];let cur=null;
+  for(let i=0;i<5;i++){
+   const {data:d,error:e}=await sb.rpc("shorts_feed",{p_limit:30,p_before:cur});
+   if(e||!d||!d.length)break;
+   cur=d[d.length-1].created_at;rows=rows.concat(d.filter(r=>r.user_id===id));
+   if(d.length<30)break;
+  }
+ }
+ await Promise.all(rows.map(async r=>{r._url=await signedUrl(r.video_path)}));
+ return rows;
+}
+const igTile=r=>`<div class="rg-tile" onclick="igOpenReel('${r.id}')"><video src="${esc(r._url||"")}#t=0.1" muted playsinline preload="metadata"></video><span class="rg-play">${ico("film")}</span></div>`;
+const igGridHTML=rows=>rows.length?`<div class="reel-grid ig-grid">${rows.map(igTile).join("")}</div>`:`<div class="reel-empty">No reels yet</div>`;
+function igOpenReel(id){closeIgAll();openReelById(id)}
+const igStatsHTML=(pre,id,st)=>`<div class="ig-stats"><div><b id="${pre}reels">${st?st.reels:"–"}</b><span>Reels</span></div><div onclick="openFollowPage('${id}','followers')"><b id="${pre}followers">${st?st.followers:"–"}</b><span>Followers</span></div><div onclick="openFollowPage('${id}','following')"><b id="${pre}following">${st?st.following:"–"}</b><span>Following</span></div></div>`;
+function paintStats(pre,st){if(!st)return;["reels","followers","following"].forEach(k=>{const e=document.getElementById(pre+k);if(e)e.textContent=st[k]})}
 async function loadFollowStats(){
  if(!hasSupabase||!uid())return;
- const paint=()=>{const el=document.getElementById("pfFollow");const st=state.followStats;if(el&&st)el.innerHTML=`<a onclick="openFollowList('followers')"><b>${st.followers}</b> followers</a> · <a onclick="openFollowList('following')"><b>${st.following}</b> following</a>`};
- paint();
+ paintStats("igs-",state.followStats);
  if(Date.now()-(state.followStatsAt||0)<30000)return;
  state.followStatsAt=Date.now();
- const [a,b]=await Promise.all([sb.from("follows").select("follower_id",{count:"exact",head:true}).eq("following_id",uid()),sb.from("follows").select("following_id",{count:"exact",head:true}).eq("follower_id",uid())]);
- if(a.error||b.error){state.followStatsAt=0;return}
- state.followStats={followers:a.count||0,following:b.count||0};
- paint();
+ const st=await igLoadCounts(uid());
+ if(st.err){state.followStatsAt=0;return}
+ state.followStats=st;paintStats("igs-",st);
 }
-/* ---- follow page (modal): Followers | Following | People ---- */
-async function openFollowList(tab){
- closeModal();state.flTab=tab||"followers";
- if(!state.following)await loadFollowing();
- const T=(k,l)=>`<button id="fl-${k}" class="${state.flTab===k?"on":""}" onclick="setFollowTab('${k}')">${l}</button>`;
- document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back over-story" onclick="if(event.target===this)closeModal()"><div class="modal"><div class="fl-tabs">${T("followers","Followers")}${T("following","Following")}${T("people","People")}</div><div id="flList" class="pick-list"><div class="empty-small">Loading…</div></div><div class="modal-actions"><button class="m-ok" onclick="closeModal()">Done</button></div></div></div>`);
- await renderFollowList();
+async function loadProfileGrid(){
+ if(state.pfTab==="settings"||!hasSupabase||!uid())return;
+ const el=document.getElementById("pfGrid");if(!el)return;
+ if(state.pfGridAt&&Date.now()-state.pfGridAt<60000)return;
+ state.pfGridAt=Date.now();
+ const rows=await igLoadGrid(uid());
+ state.pfGridHtml=igGridHTML(rows);
+ const e2=document.getElementById("pfGrid");if(e2)e2.innerHTML=state.pfGridHtml;
 }
-function setFollowTab(t){state.flTab=t;["followers","following","people"].forEach(k=>document.getElementById("fl-"+k)?.classList.toggle("on",k===t));renderFollowList()}
-async function renderFollowList(){
- const tab=state.flTab,el=document.getElementById("flList");if(!el)return;
+function setPfTab(t){state.pfTab=t;render()}
+function profileLink(id){return reelLink("x").replace(/\?reel=x$/,"?profile="+id)}
+function shareMyProfile(){
+ const u=state.user||{},link=profileLink(uid()),text="Follow "+(u.username||"me")+" on NTalk";
+ if(navigator.share){navigator.share({title:"NTalk",text,url:link}).catch(()=>{});return}
+ try{navigator.clipboard.writeText(link);showToast("Profile","Link copied","")}catch{alert(link)}
+}
+function closeIgPage(){
+ document.getElementById("igPage")?.remove();state.igUser=null;
+ const v=state.igResume;state.igResume=null;
+ if(v&&v.isConnected&&state.page==="shorts"&&state.reelMode==="viewer"&&!document.getElementById("fpPage"))playShort(v);
+}
+function closeFollowPage(){document.getElementById("fpPage")?.remove();state.fpUser=null}
+function closeIgAll(){closeFollowPage();document.getElementById("igPage")?.remove();state.igUser=null;state.igResume=null}
+function topIgLayer(){
+ const a=document.getElementById("fpPage"),b=document.getElementById("igPage");
+ if(a&&b)return (a.compareDocumentPosition(b)&Node.DOCUMENT_POSITION_FOLLOWING)?"ig":"fp";
+ return a?"fp":b?"ig":null;
+}
+function igMessage(id){
+ if(msgLocked({user_id:id})){showToast("Follow first","Follow this person to send messages","");return}
+ closeIgAll();closeReelViewer();startChatWith(id);
+}
+async function openIgProfile(id){
+ if(!id)return;
+ if(id===uid()){closeIgAll();closeReelViewer();pauseShorts();state.pfTab="reels";state.page="profile";state.activeChat=null;state.shortsMounted=false;render();return}
+ document.getElementById("igPage")?.remove();
+ let p=(state.people||[]).find(x=>x.id===id);
+ if(!p){const {data}=await sb.from("profiles").select("*").eq("id",id).maybeSingle();p=data?{...data,display_name:data.display_name||data.full_name||data.username}:null}
+ if(!p)return alert("Profile not found");
+ state.igUser=id;
+ const pv=[...document.querySelectorAll(".short-video")].find(v=>!v.paused);if(pv)state.igResume=pv;
+ pauseShorts();
+ const name=p.display_name||p.full_name||p.username||"User";
+ const photo=p.avatar_url?`<img src="${esc(p.avatar_url)}" alt="">`:esc(avatarName(name));
+ const fol=isFollowing(id);
+ document.body.insertAdjacentHTML("beforeend",`<div id="igPage" class="igp"><header class="cp-head"><button class="cp-back" onclick="closeIgPage()" aria-label="Back">‹</button><b>${esc(p.username||name)}</b></header><div class="igp-body"><div class="ig-head"><div class="pf-photo ig-photo">${photo}</div>${igStatsHTML("igo-",id,null)}</div><div class="ig-name">${esc(name)}</div><div class="ig-actions"><button class="ig-btn ${fol?"on":""}" data-fuid="${id}" onclick="toggleFollow('${id}')">${fol?"Following":"Follow"}</button><button class="ig-btn ig-msg" onclick="igMessage('${id}')">Message</button></div><div class="ig-tabs"><button class="on">${ico("film")}</button></div><div id="igoGrid"><div class="reel-empty">Loading…</div></div></div></div>`);
+ const [st,rows]=await Promise.all([igLoadCounts(id),igLoadGrid(id)]);
+ if(state.igUser!==id||!document.getElementById("igPage"))return;
+ paintStats("igo-",st);
+ const g=document.getElementById("igoGrid");if(g)g.innerHTML=igGridHTML(rows);
+}
+async function openFollowPage(id,tab){
+ document.getElementById("fpPage")?.remove();
+ state.fpUser=id;state.fpTab=tab||"followers";
+ const own=id===uid(),pr=own?null:(state.people||[]).find(x=>x.id===id);
+ const uname=own?(state.user.username||""):("@"+((pr&&pr.username)||""));
+ const T=(k,l)=>`<button id="fp-${k}" onclick="setFpTab('${k}')">${k==="people"?"":`<b id="fpc-${k}">·</b> `}${l}</button>`;
+ document.body.insertAdjacentHTML("beforeend",`<div id="fpPage" class="igp fp"><header class="cp-head"><button class="cp-back" onclick="closeFollowPage()" aria-label="Back">‹</button><b>${esc(uname)}</b></header><div class="ig-tabs fp-tabs">${T("followers","Followers")}${T("following","Following")}${own?T("people","Suggested"):""}</div><div id="fpList" class="fp-list"></div></div>`);
+ setFpTab(state.fpTab);
+ igLoadCounts(id).then(st=>{if(state.fpUser!==id)return;const a=document.getElementById("fpc-followers"),b=document.getElementById("fpc-following");if(a)a.textContent=st.followers;if(b)b.textContent=st.following});
+}
+function setFpTab(t){state.fpTab=t;["followers","following","people"].forEach(k=>document.getElementById("fp-"+k)?.classList.toggle("on",k===t));renderFpList()}
+async function renderFpList(){
+ const id=state.fpUser,tab=state.fpTab,el=document.getElementById("fpList");if(!el)return;
+ el.innerHTML=`<div class="reel-empty">Loading…</div>`;
  let ids=[];
- if(tab==="people")ids=(state.people||[]).map(p=>p.id);
+ if(tab==="people")ids=(state.people||[]).map(x=>x.id).filter(x=>!isFollowing(x));
  else{
-  const q=tab==="followers"?sb.from("follows").select("follower_id").eq("following_id",uid()):sb.from("follows").select("following_id").eq("follower_id",uid());
+  const q=tab==="followers"?sb.from("follows").select("follower_id").eq("following_id",id):sb.from("follows").select("following_id").eq("follower_id",id);
   const {data,error}=await q;
-  if(state.flTab!==tab||!document.getElementById("flList"))return;
-  if(error){el.innerHTML=`<div class="empty-small">${esc(error.message)}<br>Run supabase_reels.sql first.</div>`;return}
+  if(state.fpTab!==tab||state.fpUser!==id||!document.getElementById("fpList"))return;
+  if(error){el.innerHTML=`<div class="reel-empty">${esc(error.message)}<br>Run supabase_reels.sql first.</div>`;return}
   ids=(data||[]).map(r=>tab==="followers"?r.follower_id:r.following_id);
  }
- const byId=new Map((state.people||[]).map(p=>[p.id,p]));
- const rows=ids.map(id=>byId.get(id)).filter(Boolean).map(p=>{const n=p.display_name||p.full_name||p.username;return `<div class="pick-row">${avatarBox(n,p.avatar_url,"sm")}<span class="grow"><b>${esc(n)}</b><br><small>@${esc(p.username||"")}</small></span><button class="reel-follow ${isFollowing(p.id)?"on":""}" data-fuid="${p.id}" onclick="toggleFollow('${p.id}')">${isFollowing(p.id)?"Following":"Follow"}</button></div>`}).join("");
- el.innerHTML=rows||`<div class="empty-small">${tab==="followers"?"No followers yet.":tab==="following"?"You are not following anyone yet. Open the People tab.":"No people found."}</div>`;
+ const byId=new Map((state.people||[]).map(x=>[x.id,x]));
+ if(state.user)byId.set(uid(),{id:uid(),display_name:meName(),username:String(state.user.username||"").replace(/^@/,""),avatar_url:state.user.avatar_url});
+ const rows=ids.map(x=>byId.get(x)).filter(Boolean).map(x=>{
+  const n=x.display_name||x.full_name||x.username||"User",me=x.id===uid();
+  const btn=me?"":`<button class="ig-btn ${isFollowing(x.id)?"on":""}" data-fuid="${x.id}" onclick="event.stopPropagation();toggleFollow('${x.id}')">${isFollowing(x.id)?"Following":"Follow"}</button>`;
+  return `<div class="fp-row" onclick="openIgProfile('${x.id}')">${avatarBox(n,x.avatar_url,"sm")}<span class="grow"><b>${esc(x.username||n)}</b><small>${esc(n)}</small></span>${btn}</div>`;
+ }).join("");
+ el.innerHTML=rows||`<div class="reel-empty">${tab==="followers"?"No followers yet":tab==="following"?"Not following anyone yet":"No suggestions"}</div>`;
 }
 /* ---- share ---- */
 function reelLink(id){
@@ -1767,7 +1902,7 @@ function reelShareText(r){
 }
 const reelPrev=t=>(typeof t==="string"&&/[?&]reel=[0-9a-fA-F-]{36}/.test(t))?"🎬 Reel":t;
 function openReelById(id){
- state.reelFocus=id;state.reelTab="foryou";state.activeChat=null;
+ state.reelFocus=id;state.reelTab="foryou";state.activeChat=null;closeIgAll();
  if(state.page==="shorts"&&state.shortsMounted){document.getElementById("rt-foryou")?.classList.add("on");document.getElementById("rt-following")?.classList.remove("on");initShorts()}
  else openShorts();
 }
@@ -1779,6 +1914,7 @@ function openReelShare(id){
 }
 async function sendReelToChat(id,idx){
  const c=state.chats[idx],r=(state.shortsList||[]).find(x=>x.id===id);if(!c||!r)return;
+ if(msgLocked(c)){showToast("Follow first","Follow "+c.name+" to send messages","");return}
  const btn=document.getElementById("rsb-"+idx);if(btn){btn.disabled=true;btn.textContent="Sending…"}
  const {data,error}=await sb.from("messages").insert({chat_id:c.id,sender_id:uid(),receiver_id:c.is_group?null:c.user_id,content:reelShareText(r),message_type:"text"}).select().single();
  if(error){if(btn){btn.disabled=false;btn.textContent="Send"}return alert(error.message)}
@@ -1797,7 +1933,7 @@ function nativeShareReel(id){
 }
 function shortItem(r){
  const name=r.full_name||r.username;
- return `<div class="short" data-sid="${r.id}"><video class="short-video" src="${esc(r._url||"")}" loop playsinline preload="metadata" onclick="toggleShortPlay(this)" onerror="shortVideoError('${r.id}')"></video><div class="short-shade"></div><div class="short-info"><div class="short-user">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b>${r.user_id!==uid()?`<button class="reel-follow ${isFollowing(r.user_id)?"on":""}" data-fuid="${r.user_id}" onclick="toggleFollow('${r.user_id}')">${isFollowing(r.user_id)?"Following":"Follow"}</button>`:""}</div>${r.caption?`<p>${esc(r.caption)}</p>`:""}</div><div class="short-actions"><button id="sl-${r.id}" class="${r.liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",!!r.liked)}<span>${r.likes}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="sc-${r.id}">${r.comments}</span></button><button onclick="openReelShare('${r.id}')">${ico("send")}<span>Share</span></button><button class="short-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button>${r.user_id===uid()?`<button onclick="deleteShort('${r.id}')">${ico("trash")}</button>`:""}</div></div>`;
+ return `<div class="short" data-sid="${r.id}"><video class="short-video" src="${esc(r._url||"")}" loop playsinline preload="metadata" onclick="toggleShortPlay(this)" onerror="shortVideoError('${r.id}')"></video><div class="short-shade"></div><div class="short-info"><div class="short-user"><span class="su-link" onclick="openIgProfile('${r.user_id}')">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></span>${r.user_id!==uid()?`<button class="reel-follow ${isFollowing(r.user_id)?"on":""}" data-fuid="${r.user_id}" onclick="toggleFollow('${r.user_id}')">${isFollowing(r.user_id)?"Following":"Follow"}</button>`:""}</div>${r.caption?`<p>${esc(r.caption)}</p>`:""}</div><div class="short-actions"><button id="sl-${r.id}" class="${r.liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",!!r.liked)}<span>${r.likes}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="sc-${r.id}">${r.comments}</span></button><button onclick="openReelShare('${r.id}')">${ico("send")}<span>Share</span></button><button class="short-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button>${r.user_id===uid()?`<button onclick="deleteShort('${r.id}')">${ico("trash")}</button>`:""}</div></div>`;
 }
 function setupShortsObserver(){
  const box=document.getElementById("shortsScroll");if(!box)return;
@@ -1817,7 +1953,7 @@ function setupShortsObserver(){
 const shortsSilent=()=>shortsMuted()||!!state.shortsBlocked;
 function paintShortSound(){document.querySelectorAll(".short-sound").forEach(b=>{b.innerHTML=ico(shortsSilent()?"mute":"speaker")})}
 function playShort(v){
- v.muted=shortsMuted();
+ v.muted=shortsMuted();v.volume=1;
  const p=v.play();if(!p||!p.catch)return;
  p.then(()=>{if(!v.muted&&state.shortsBlocked){state.shortsBlocked=false;paintShortSound()}}).catch(err=>{
   // only when the browser blocks sound: play muted, the next tap turns sound on
@@ -1838,7 +1974,7 @@ function toggleShortPlay(v){
 function toggleShortSound(){
  state.shortsMuted=!shortsSilent();
  state.shortsBlocked=false;
- document.querySelectorAll(".short-video").forEach(v=>{v.muted=state.shortsMuted});
+ document.querySelectorAll(".short-video").forEach(v=>{v.muted=state.shortsMuted;v.volume=1;if(!state.shortsMuted&&v.paused&&v.isConnected&&state.reelMode==="viewer"&&v.closest(".short")&&v.dataset.manual!=="1")playShort(v)});
  paintShortSound();
 }
 function paintLike(r){const b=document.getElementById("sl-"+r.id);if(b){b.classList.toggle("liked",!!r.liked);b.innerHTML=`${ico("heart",!!r.liked)}<span>${r.likes}</span>`}}
@@ -1881,7 +2017,7 @@ async function deleteShort(id){
  const {error}=await sb.from("shorts").delete().eq("id",id);
  if(error)return alert(error.message);
  sb.storage.from("ntalk-media").remove([r.video_path]).then(()=>{},()=>{});
- document.querySelector(`.short[data-sid="${id}"]`)?.remove();
+ document.querySelector(`.short[data-sid="${id}"]`)?.remove();document.querySelector(`.rg-tile[data-sid="${id}"]`)?.remove();state.pfGridAt=0;
  state.shortsList=state.shortsList.filter(x=>x.id!==id);
  if(!state.shortsList.length)initShorts();
 }
@@ -1936,7 +2072,7 @@ async function postShort(){
   const caption=(document.getElementById("shCap")?.value||"").trim()||null;
   const {error}=await sb.from("shorts").insert({user_id:uid(),video_path:path,caption});
   if(error){sb.storage.from("ntalk-media").remove([path]).then(()=>{},()=>{});throw new Error("Save failed: "+error.message)}
-  closeShortUpload();
+  closeShortUpload();state.pfGridAt=0;state.followStatsAt=0;
   showToast("Reels","Posted","");
   initShorts();
  }catch(e){reset();setShStatus(e.message||String(e),true)}
@@ -2070,6 +2206,9 @@ function layerCount(){
  if(document.getElementById("storyView"))n++;
  if(document.getElementById("modalRoot"))n++;
  if(document.getElementById("memoEditor"))n++;
+ if(document.getElementById("igPage"))n++;
+ if(document.getElementById("fpPage"))n++;
+ if(document.getElementById("reelViewer")&&document.getElementById("reelViewer").classList.contains("show"))n++;
  if(document.getElementById("contactPage"))n++;
  if(callBlocksBack())n++;
  if(state.user&&state.activeChat!==null&&(state.page==="chats"||state.page==="groups"))n++;
@@ -2083,6 +2222,8 @@ function topLayerClose(){
  if(document.getElementById("mediaView")){closeMedia();return true}
  if(document.getElementById("storyView")){closeStory();return true}
  if(document.getElementById("modalRoot")){if(secretResolve)secretCancel();else closeModal();return true}
+ {const t=topIgLayer();if(t==="fp"){closeFollowPage();return true}if(t==="ig"){closeIgPage();return true}}
+ if(document.getElementById("reelViewer")&&document.getElementById("reelViewer").classList.contains("show")){closeReelViewer();return true}
  if(document.getElementById("memoEditor")){closeMemoEditor();return true}
  if(document.getElementById("contactPage")){closeContactPage();return true}
  if(callBlocksBack()){minimizeCall();return true}
@@ -2134,7 +2275,7 @@ function setupBackNav(){
  document.addEventListener("pointerdown",()=>{if(document.getElementById("exitDlg"))return;ensureGuard()},{passive:true});
  new MutationObserver(()=>syncNav()).observe(document.body,{childList:true});
 }
-function leaveShorts(){state.page="chats";state.shortsMounted=false;render()}
+function leaveShorts(){closeReelViewer();state.page="chats";state.shortsMounted=false;render()}
 async function forceUpdate(){
  try{
   if("serviceWorker" in navigator){const rs=await navigator.serviceWorker.getRegistrations();await Promise.all(rs.map(r=>r.unregister()))}
@@ -2269,7 +2410,9 @@ function profileView(){
  const u=state.user||{};
  const photo=u.avatar_url?`<img src="${esc(u.avatar_url)}" alt="">`:esc(avatarName(meName()));
  const row=(fn,icon,title,sub)=>`<button class="pf-row" onclick="${fn}"><span class="pf-ic">${ico(icon)}</span><span class="pf-tx"><b>${title}</b>${sub?`<small>${sub}</small>`:""}</span><span class="pf-chev">›</span></button>`;
- return `<section class="full-page profile pf"><div class="pf-hero"><label class="pf-photo" title="Change photo">${photo}<span class="pf-cam">${ico("camera")}</span><input type="file" accept="image/*" hidden onchange="changeAvatar(this.files[0])"></label><h2>${esc(meName())}</h2><p class="pf-user">${esc(u.username||"@user")}</p><p class="pf-mail">${esc(u.email||"")}</p><p class="pf-follow" id="pfFollow"></p><div class="pf-actions"><button onclick="editProfile()">${ico("user")}<span>Edit profile</span></button><button onclick="openNoteComposer()">${ico("music")}<span>Note</span></button><button onclick="openStatusComposer()">${ico("camera")}<span>Status</span></button></div></div><div class="pf-card">${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("editProfile()","user","Edit profile","Name and username")}${row("openFollowList('people')","users","Followers & following","Find people and follow them")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button></section>`;
+ const tab=state.pfTab==="settings"?"settings":"reels";
+ const settings=`<div class="pf-card">${row("openNoteComposer()","music","Note","Voice note on your profile")}${row("openStatusComposer()","camera","Status","Photo, video or text status")}${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button>`;
+ return `<section class="full-page profile pf ig-own"><div class="ig-top"><b>${esc(u.username||"@user")}</b></div><div class="ig-head"><label class="pf-photo ig-photo" title="Change photo">${photo}<span class="pf-cam">${ico("camera")}</span><input type="file" accept="image/*" hidden onchange="changeAvatar(this.files[0])"></label>${igStatsHTML("igs-",uid(),state.followStats)}</div><div class="ig-name">${esc(meName())}</div><div class="ig-actions"><button class="ig-btn" onclick="editProfile()">Edit profile</button><button class="ig-btn" onclick="shareMyProfile()">Share profile</button></div><div class="ig-tabs"><button class="${tab==="reels"?"on":""}" onclick="setPfTab('reels')" title="Reels">${ico("film")}</button><button class="${tab==="settings"?"on":""}" onclick="setPfTab('settings')" title="Settings">${ico("gear")}</button></div>${tab==="reels"?`<div id="pfGrid">${state.pfGridHtml||`<div class="reel-empty">Loading…</div>`}</div>`:settings}</section>`;
 }
 /* =====================  DISAPPEARING MESSAGES + DELETE FOR EVERYONE  ===================== */
 const DISAPPEAR_OPTS=[[0,"Off"],[5,"5 seconds"],[10,"10 seconds"],[300,"5 minutes"],[86400,"24 hours"]];
@@ -2570,7 +2713,7 @@ function setupTilt(){
   c.style.setProperty("--rx",(-y*8).toFixed(2)+"deg");c.style.setProperty("--ry",(x*10).toFixed(2)+"deg");
  },{passive:true});
 }
-async function initBackend(){ await loadNicknames(); await loadPrefs();
+async function initBackend(){ await loadNicknames(); await loadPrefs(); await loadFollowing();
  await loadPeople();await loadChats();
  await subscribeMessageChannel();await setupTyping();await initPresence();await setupSignaling();
  loadPrivacy();loadSecretMeta();startLastSeen();loadNotes().then(()=>{if(state.page==="chats")render()});cleanupMyNote();markDeliveredAll();
@@ -2584,7 +2727,7 @@ function render(){
  const _m=document.getElementById("messages"),_st=_m?_m.scrollTop:0,_near=!_m||(_m.scrollHeight-_m.scrollTop-_m.clientHeight<140);
  const _d=document.getElementById("dirSearch"),_dv=_d?_d.value:null,_df=!!_d&&document.activeElement===_d,_ds=_d?_d.selectionStart:0;
  document.body.dataset.theme=state.theme;
- const hideNav=!!state.user&&(state.page==="shorts"||(state.activeChat!==null&&(state.page==="chats"||state.page==="groups")));
+ const hideNav=!!state.user&&(state.activeChat!==null&&(state.page==="chats"||state.page==="groups"));
  document.body.classList.toggle("in-chat",hideNav);
  if(recoveryMode){app.innerHTML=resetView();return}
  if(!state.user){app.innerHTML=state.loginStep==="signin"?signinView():state.loginStep==="register"?registerView():loginView();syncNav();return}
@@ -2597,7 +2740,7 @@ function render(){
  const _mm=document.getElementById("messages");if(_mm){if(_near||state.forceScroll)_mm.scrollTop=_mm.scrollHeight;else _mm.scrollTop=_st}
  {const small=window.matchMedia&&window.matchMedia("(max-width:700px)").matches;const sbEl=app.querySelector(".sidebar"),mnEl=app.querySelector(".main"),shEl=app.querySelector(".shorts");if(sbEl)sbEl.style.display=(hideNav&&small)?"none":"";if(mnEl)mnEl.style.height=(hideNav&&small)?"100dvh":"";if(shEl)shEl.style.height="100dvh"}
  if(state.page==="shorts"){if(!state.shortsMounted){state.shortsMounted=true;initShorts()}}else state.shortsMounted=false;
- if(state.page==="profile")loadFollowStats();
+ if(state.page==="profile"){loadFollowStats();loadProfileGrid()}
  state.forceScroll=false;
  scheduleDisappear();
  syncNav();
@@ -2613,8 +2756,8 @@ window.addEventListener("load",async()=>{
  injectCriticalCss();
  document.addEventListener("visibilitychange",()=>{if(!state.user)return;rawTouch();if(document.hidden){clearTimeout(state._lockT);state._lockT=setTimeout(()=>{if(state.secretUnlocked||state.secretOpen)lockSecret()},60000)}else clearTimeout(state._lockT);if(!document.hidden){const c=state.chats[state.activeChat];if(c){c.unread=0;if(!c.is_group)markSeen(c.id)}updateBadge()}});
  window.addEventListener("pagehide",()=>{if(state.user)rawTouch()});
- const _lp=new URLSearchParams(location.search),_fromLink=!!(_lp.get("call")||_lp.get("chat")||_lp.get("gcall")||_lp.get("reel"));
+ const _lp=new URLSearchParams(location.search),_fromLink=!!(_lp.get("call")||_lp.get("chat")||_lp.get("gcall")||_lp.get("reel")||_lp.get("profile"));
  if(hasSupabase){const {data}=await sb.auth.getSession();if(data.session&&!recoveryMode){await loadProfile(data.session.user);await initBackend()}}
- if(state.user&&!recoveryMode&&!state.user.needsSetup&&!_fromLink&&state.activeChat===null){state.page="shorts";state.shortsMounted=false;state.shortsMuted=true;state.shortsBlocked=false}
+ if(state.user&&!recoveryMode&&!state.user.needsSetup&&!_fromLink&&state.activeChat===null){state.page="shorts";state.shortsMounted=false;state.shortsMuted=!!(state.call||state.gcall);state.shortsBlocked=false}
  render();
 });
