@@ -1642,7 +1642,9 @@ async function stageVideo(file){
 const shortsMuted=()=>state.shortsMuted===true;
 function openShorts(){state.page="shorts";state.activeChat=null;state.shortsMounted=false;state.shortsMuted=!!(state.call||state.gcall);state.shortsBlocked=false;render()}
 const reelTab=()=>state.reelTab==="following"?"following":"foryou";
-function shortsView(){const t=reelTab();return `<section class="shorts reels-home"><header class="shorts-head"><button class="round" onclick="leaveShorts()" title="Back">‹</button><div class="reel-tabs"><button id="rt-foryou" class="${t==="foryou"?"on":""}" onclick="setReelTab('foryou')">For You</button><button id="rt-following" class="${t==="following"?"on":""}" onclick="setReelTab('following')">Following</button></div><button class="round" onclick="openShortUpload()" title="Upload a reel">${ico("plus")}</button></header><div id="reelGrid" class="reel-grid"></div><div id="reelMore" class="reel-more"></div><div id="reelViewer" class="reel-viewer"><button class="round rv-back" onclick="closeReelViewer()" title="Back">‹</button><div id="shortsScroll" class="shorts-scroll"></div></div></section>`}
+const reelTabsHTML=()=>{const t=reelTab();return `<div class="reel-tabs"><button class="rt-tab ${t==="foryou"?"on":""}" data-t="foryou" onclick="setReelTab('foryou')">For You</button><button class="rt-tab ${t==="following"?"on":""}" data-t="following" onclick="setReelTab('following')">Following</button></div>`};
+const paintReelTabs=()=>document.querySelectorAll(".rt-tab").forEach(b=>b.classList.toggle("on",b.dataset.t===reelTab()));
+function shortsView(){return `<section class="shorts reels-home"><header class="shorts-head"><button class="round" onclick="leaveShorts()" title="Back">‹</button>${reelTabsHTML()}<button class="round" onclick="openShortUpload()" title="Upload a reel">${ico("plus")}</button></header><div id="reelGrid" class="reel-feed"></div><div id="reelMore" class="reel-more"></div><div id="reelViewer" class="reel-viewer"><div class="rv-top"><button class="round" onclick="closeReelViewer()" title="Back">‹</button></div><div id="shortsScroll" class="shorts-scroll"></div></div></section>`}
 const isFollowing=id=>!!(state.following&&state.following.has(id));
 async function loadFollowing(){
  if(!hasSupabase||!uid())return;
@@ -1653,6 +1655,8 @@ async function loadFollowing(){
 async function initShorts(){
  const gen=state.reelGen=(state.reelGen||0)+1;
  closeReelViewer();
+ if(state.feedObs){state.feedObs.disconnect();state.feedObs=null}
+ state.feedScroll=0;
  state.shortsList=[];state.shortsEnd=false;state.shortsLoading=false;state.shortsCursor=null;
  const grid=document.getElementById("reelGrid");if(!grid)return;
  grid.innerHTML=`<div class="reel-empty">Loading reels…</div>`;
@@ -1661,7 +1665,22 @@ async function initShorts(){
  await loadMoreShorts(true);
  setupGridObserver();
 }
-const reelTile=r=>`<div class="rg-tile" data-sid="${r.id}" onclick="openReelViewer('${r.id}')"><video src="${esc(r._url||"")}#t=0.1" muted playsinline preload="metadata"></video><span class="rg-meta">${ico("heart")}${r.likes||0}</span></div>`;
+const reelCard=r=>{
+ const name=r.full_name||r.username||"NTalk",f=isFollowing(r.user_id),liked=!!r.liked;
+ const head=r.user_id!==uid()?`<button class="ig-btn rf-follow ${f?"on":""}" data-fuid="${r.user_id}" onclick="toggleFollow('${r.user_id}')">${f?"Following":"Follow"}</button>`:`<button class="rf-del" onclick="deleteShort('${r.id}')" title="Delete">${ico("trash")}</button>`;
+ return `<article class="rf-card" data-sid="${r.id}"><header class="rf-head"><span class="su-link" onclick="openIgProfile('${r.user_id}')">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></span>${head}</header><div class="rf-media"><video class="short-video rf-video" src="${esc(r._url||"")}" loop playsinline muted preload="metadata" onclick="openReelViewer('${r.id}')" onerror="shortVideoError('${r.id}')"></video><button class="short-sound rf-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button></div><div class="rf-actions"><button id="fl-${r.id}" class="${liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",liked)}<span>${r.likes||0}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="fc-${r.id}">${r.comments||0}</span></button><button onclick="openReelShare('${r.id}')">${ico("send")}</button></div>${r.caption?`<p class="rf-cap"><b>${esc(name)}</b> ${esc(r.caption)}</p>`:""}</article>`;
+};
+function setupFeedObserver(){
+ const root=document.querySelector(".reels-home");if(!root)return;
+ if(!state.feedObs){
+  state.feedObs=new IntersectionObserver(es=>{es.forEach(e=>{
+   const v=e.target.querySelector("video");if(!v)return;
+   if(state.reelMode==="viewer"){v.pause();return}
+   if(e.isIntersecting&&e.intersectionRatio>=.6)playShort(v);else v.pause();
+  })},{root,threshold:[0,.6]});
+ }
+ document.querySelectorAll(".rf-card .rf-media").forEach(el=>{if(!el._fobs){el._fobs=true;state.feedObs.observe(el)}});
+}
 function setupGridObserver(){
  const root=document.querySelector(".reels-home"),sen=document.getElementById("reelMore");if(!root||!sen)return;
  if(state.gridObs)state.gridObs.disconnect();
@@ -1678,6 +1697,8 @@ function openReelViewer(id){
  const idx=(state.shortsList||[]).findIndex(r=>r.id===id);if(idx<0)return;
  if(state.shortsObs){state.shortsObs.disconnect();state.shortsObs=null}
  box.innerHTML=state.shortsList.map(shortItem).join("");
+ pauseShorts();
+ const pg=document.querySelector(".reels-home");if(pg){state.feedScroll=pg.scrollTop;pg.scrollTop=0;pg.classList.add("rv-open")}
  v.classList.add("show");state.reelMode="viewer";
  box.scrollTop=idx*box.clientHeight;
  setupShortsObserver();
@@ -1689,14 +1710,13 @@ function closeReelViewer(){
  if(state.shortsObs){state.shortsObs.disconnect();state.shortsObs=null}
  const box=document.getElementById("shortsScroll");if(box)box.innerHTML="";
  if(v)v.classList.remove("show");
+ {const pg=document.querySelector(".reels-home");if(pg&&pg.classList.contains("rv-open")){pg.classList.remove("rv-open");pg.scrollTop=state.feedScroll||0}}
  state.reelMode="grid";
  if(was)syncNav();
 }
 function setReelTab(t){
  if(reelTab()===t)return;
- state.reelTab=t;
- document.getElementById("rt-foryou")?.classList.toggle("on",t==="foryou");
- document.getElementById("rt-following")?.classList.toggle("on",t==="following");
+ state.reelTab=t;paintReelTabs();
  pauseShorts();initShorts();
 }
 async function fetchReelRow(id){
@@ -1743,8 +1763,9 @@ async function loadMoreShorts(first=false){
  if(first)grid.innerHTML="";
  if(first&&!rows.length){grid.innerHTML=fol?`<div class="reel-empty">No reels from people you follow yet.<br>Follow people from the For You tab.</div>`:`<div class="reel-empty">No reels yet.<br>Tap + to upload the first one.</div>`;return}
  const box=document.getElementById("shortsScroll"),inViewer=state.reelMode==="viewer"&&box;
- rows.forEach(r=>{state.shortsList.push(r);grid.insertAdjacentHTML("beforeend",reelTile(r));if(inViewer)box.insertAdjacentHTML("beforeend",shortItem(r))});
+ rows.forEach(r=>{state.shortsList.push(r);grid.insertAdjacentHTML("beforeend",reelCard(r));if(inViewer)box.insertAdjacentHTML("beforeend",shortItem(r))});
  if(inViewer)setupShortsObserver();
+ setupFeedObserver();
  if(autoOpen)openReelViewer(autoOpen);
  setTimeout(reelFill,60);
 }
@@ -1903,7 +1924,7 @@ function reelShareText(r){
 const reelPrev=t=>(typeof t==="string"&&/[?&]reel=[0-9a-fA-F-]{36}/.test(t))?"🎬 Reel":t;
 function openReelById(id){
  state.reelFocus=id;state.reelTab="foryou";state.activeChat=null;closeIgAll();
- if(state.page==="shorts"&&state.shortsMounted){document.getElementById("rt-foryou")?.classList.add("on");document.getElementById("rt-following")?.classList.remove("on");initShorts()}
+ if(state.page==="shorts"&&state.shortsMounted){paintReelTabs();initShorts()}
  else openShorts();
 }
 function openReelShare(id){
@@ -1977,7 +1998,7 @@ function toggleShortSound(){
  document.querySelectorAll(".short-video").forEach(v=>{v.muted=state.shortsMuted;v.volume=1;if(!state.shortsMuted&&v.paused&&v.isConnected&&state.reelMode==="viewer"&&v.closest(".short")&&v.dataset.manual!=="1")playShort(v)});
  paintShortSound();
 }
-function paintLike(r){const b=document.getElementById("sl-"+r.id);if(b){b.classList.toggle("liked",!!r.liked);b.innerHTML=`${ico("heart",!!r.liked)}<span>${r.likes}</span>`}}
+function paintLike(r){["sl-","fl-"].forEach(pre=>{const b=document.getElementById(pre+r.id);if(b){b.classList.toggle("liked",!!r.liked);b.innerHTML=`${ico("heart",!!r.liked)}<span>${r.likes}</span>`}})}
 async function likeShort(id){
  const r=(state.shortsList||[]).find(x=>x.id===id);if(!r)return;
  const want=!r.liked;r.liked=want;r.likes=Math.max(0,Number(r.likes)+(want?1:-1));paintLike(r);
@@ -1996,7 +2017,7 @@ async function refreshComments(id){
  if(error){el.innerHTML=`<div class="empty-small">${esc(error.message)}</div>`;return}
  const r=(state.shortsList||[]).find(x=>x.id===id),owner=r&&r.user_id===uid();
  el.innerHTML=(data||[]).map(c=>`<div class="pick-row">${avatarBox(c.full_name||c.username,c.avatar_url,"sm")}<span class="grow"><b>${esc(c.full_name||c.username)}</b><br>${esc(c.body)}</span>${(c.user_id===uid()||owner)?`<button class="m-danger" onclick="deleteShortComment('${c.id}','${id}')">✕</button>`:""}</div>`).join("")||`<div class="empty-small">No comments yet. Be the first.</div>`;
- if(r){r.comments=(data||[]).length;const n=document.getElementById("sc-"+id);if(n)n.textContent=r.comments}
+ if(r){r.comments=(data||[]).length;["sc-","fc-"].forEach(pre=>{const n=document.getElementById(pre+id);if(n)n.textContent=r.comments})}
  el.scrollTop=el.scrollHeight;
 }
 async function postShortComment(id){
@@ -2017,14 +2038,14 @@ async function deleteShort(id){
  const {error}=await sb.from("shorts").delete().eq("id",id);
  if(error)return alert(error.message);
  sb.storage.from("ntalk-media").remove([r.video_path]).then(()=>{},()=>{});
- document.querySelector(`.short[data-sid="${id}"]`)?.remove();document.querySelector(`.rg-tile[data-sid="${id}"]`)?.remove();state.pfGridAt=0;
+ document.querySelector(`.short[data-sid="${id}"]`)?.remove();document.querySelector(`.rf-card[data-sid="${id}"]`)?.remove();state.pfGridAt=0;
  state.shortsList=state.shortsList.filter(x=>x.id!==id);
  if(!state.shortsList.length)initShorts();
 }
 async function shortVideoError(id){
  const r=(state.shortsList||[]).find(x=>x.id===id);if(!r||r._retried)return;
  r._retried=true;const u=await signedUrl(r.video_path);
- const v=document.querySelector(`.short[data-sid="${id}"] video`);if(v&&u){v.src=u;v.load()}
+ const v=document.querySelector(`.short[data-sid="${id}"] video, .rf-card[data-sid="${id}"] video`);if(v&&u){v.src=u;v.load()}
 }
 function openShortUpload(){
  closeModal();state.shUp=null;
@@ -2206,9 +2227,9 @@ function layerCount(){
  if(document.getElementById("storyView"))n++;
  if(document.getElementById("modalRoot"))n++;
  if(document.getElementById("memoEditor"))n++;
+ if(document.getElementById("reelViewer")&&document.getElementById("reelViewer").classList.contains("show"))n++;
  if(document.getElementById("igPage"))n++;
  if(document.getElementById("fpPage"))n++;
- if(document.getElementById("reelViewer")&&document.getElementById("reelViewer").classList.contains("show"))n++;
  if(document.getElementById("contactPage"))n++;
  if(callBlocksBack())n++;
  if(state.user&&state.activeChat!==null&&(state.page==="chats"||state.page==="groups"))n++;
