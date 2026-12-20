@@ -31,6 +31,8 @@ const fmt = d => d ? new Date(d).toLocaleTimeString([], {hour:"2-digit",minute:"
 
 function ico(name,filled){
   const p={
+    mic:'<rect x="9" y="3" width="6" height="11" rx="3"/><path d="M5 11a7 7 0 0 0 14 0M12 18v3"/>',
+    bookmark:'<path d="M6 4h12v17l-6-4-6 4Z"/>',
     minimize:'<path d="M4 14h6v6M20 10h-6V4M10 14l-6 6M14 10l6-6"/>',
     chat:'<path d="M20 11.5a7.5 7.5 0 0 1-7.5 7.5H6l-3 2v-9.5A7.5 7.5 0 0 1 10.5 4h2A7.5 7.5 0 0 1 20 11.5Z"/>',
     phone:'<path d="M7 4h3l1.5 4-2 1.5a15 15 0 0 0 5 5l1.5-2 4 1.5v3c0 1-1 1.5-2 1.5C11 18.5 5.5 13 5.5 6c0-1 .5-2 1.5-2Z"/>',
@@ -132,7 +134,7 @@ function sidebar(){
  <div class="side-user">${avatarBox(meName(),state.user?.avatar_url)}<div><b>${esc(meName())}</b><small>${esc(state.user?.username||"@user")}</small></div></div></aside>`;
 }
 
-function visibleChats(){return state.chats.filter(c=>!c.is_group&&c.hasMsg&&!isSecret(c.id))}
+function visibleChats(){return state.chats.filter(c=>!c.is_group&&c.hasMsg&&!isSecret(c.id)&&!prefOf(c.id).archived)}
 const normProfile=r=>({id:r.id,username:r.username,full_name:r.full_name,display_name:r.full_name||r.username,avatar_url:r.avatar_url||null,online:(state.onlineUsers||[]).includes(r.id)});
 function personRow(p){
  const existing=state.chats.find(c=>!c.is_group&&c.user_id===p.id&&c.hasMsg);
@@ -165,7 +167,7 @@ async function loadChats(){
  if(gc.error)console.warn(gc.error);
  const old=new Map(state.chats.map(c=>[c.id,c]));
  const lastMsg=async id=>{let q=sb.from("messages").select("content,message_type,created_at").eq("chat_id",id);const ca=prefOf(id).cleared_at;if(ca)q=q.gt("created_at",ca);const {data}=await q.order("created_at",{ascending:false}).limit(1).maybeSingle();return data};
- const label=l=>l?(l.content||(l.message_type==="image"?"Photo":l.message_type==="video"?"Video":"File")):"";
+ const label=l=>l?((isPoll(l.content)?"📊 Poll":l.content)||(l.message_type==="image"?"Photo":l.message_type==="video"?"Video":l.message_type==="audio"?"🎤 Voice message":"File")):"";
  const seen=new Set(), priv=[];
  for(const r of (pc.data||[])){if(seen.has(r.other_user_id))continue;seen.add(r.other_user_id);priv.push(r)}
  const groups=gc.data||[];
@@ -225,20 +227,20 @@ function conversation(){
  const sub=convStatusText(c);
  const calls=c.is_group?`<button onclick="startGroupCall('voice')" title="Group voice call">${ico("phone")}</button><button onclick="startGroupCall('video')" title="Group video call">${ico("video")}</button>`:`<button onclick="startCall('voice')">${ico("phone")}</button><button onclick="startCall('video')">${ico("video")}</button>`;
  const fbtn=(!c.is_group&&c.user_id&&state.followingLoaded&&!isFollowing(c.user_id))?`<button class="ig-btn mini" data-fuid="${c.user_id}" onclick="event.stopPropagation();toggleFollow('${c.user_id}')">Follow</button>`:"";
- const gate=msgLocked(c)?`<div class="follow-gate"><span>Follow <b>${esc(c.name)}</b> to send messages</span><button class="ig-btn" data-fuid="${c.user_id}" onclick="toggleFollow('${c.user_id}')">Follow</button></div>`:null;
+ const gate=isBlockedChat(c)?blockGate(c):msgLocked(c)?`<div class="follow-gate"><span>Follow <b>${esc(c.name)}</b> to send messages</span><button class="ig-btn" data-fuid="${c.user_id}" onclick="toggleFollow('${c.user_id}')">Follow</button></div>`:null;
  const rb=state.replyTo?`<div class="reply-bar"><div class="rb-body"><b>${esc(state.replyTo.name)}</b><span>${esc(state.replyTo.text)}</span></div><button type="button" onclick="cancelReply()">✕</button></div>`:"";
  return `<section class="conversation"><header class="chat-head" onclick="headClick(event)"><button class="mobile-back" onclick="state.activeChat=null;render()">‹</button>
  ${c.is_group?`<div class="avatar group">${ico("users")}</div>`:avatarBox(c.name,c.avatar_url,c.online?"online":"")}<div class="hd-name"><b>${esc(c.name)}${c.disappear?` <span class="vanish-badge">⏱ ${disappearLabel(c.disappear)}</span>`:""}</b><small>${esc(sub)}</small></div>
  <div class="head-actions">${fbtn}${calls}<button onclick="chatInfo()">${ico("more")}</button></div></header>
- <div id="messages" class="messages">${state.messages.map(messageBubble).join("")||`<div class="empty-chat">No messages yet. Say hello 👋</div>`}${typingBubble(c)}</div>
- ${rb}${gate||`<form class="composer" onsubmit="sendMessage(event)"><button type="button" onclick="emoji()">${ico("smile")}</button><input id="msg" autocomplete="off" placeholder="Type a message..." oninput="typingChanged(this.value)"><label class="attach" title="Attach">${ico("attach")}<input id="file" type="file" hidden onchange="uploadMedia(this.files[0])"></label><button class="send" type="submit">${ico("send")}</button></form>`}
+ <div id="messages" class="messages" style="${wallStyle(c.id)}">${state.messages.map(messageBubble).join("")||`<div class="empty-chat">No messages yet. Say hello 👋</div>`}${typingBubble(c)}</div>
+ ${rb}${gate||`<form class="composer" onsubmit="sendMessage(event)"><button type="button" onclick="emoji()">${ico("smile")}</button><input id="msg" autocomplete="off" placeholder="Type a message..." oninput="typingChanged(this.value)"><button type="button" class="mic-btn" onclick="toggleRecord()" title="Voice message">${ico("mic")}</button><label class="attach" title="Attach">${ico("attach")}<input id="file" type="file" hidden onchange="uploadMedia(this.files[0])"></label><button class="send" type="submit">${ico("send")}</button></form>`}
  </section>`;
 }
 function messageBubble(m){
  const mine=m.sender_id===uid();
  const c=state.chats[state.activeChat];
  if(m.deleted_at)return `<div class="bubble ${mine?"me":"them"} deleted" data-mid="${m.id}"><i>🚫 This message was deleted</i><small>${fmt(m.created_at)}</small></div>`;
- let body=esc(m.content||"").replace(/https?:\/\/[^\s<]*[?&]reel=([0-9a-fA-F-]{36})/g,(u,rid)=>`<a href="${u}" class="reel-link" onclick="openReelById('${rid}');return false">▶ Watch reel</a>`);
+ let body=mentionHtml(esc(m.content||"")).replace(/https?:\/\/[^\s<]*[?&]reel=([0-9a-fA-F-]{36})/g,(u,rid)=>`<a href="${u}" class="reel-link" onclick="openReelById('${rid}');return false">▶ Watch reel</a>`);
  if(m.file_path){
    const label=esc(m.file_name||"Attachment"), mime=m.mime_type||"";
    if(!m._url) body=`<button class="media-load" onclick="loadMedia('${m.id}')">⚠ ${label}<small>Tap to load</small></button>`;
@@ -247,6 +249,7 @@ function messageBubble(m){
    else if(mime.startsWith("audio/")) body=`<audio controls src="${esc(m._url)}"></audio>`;
    else body=`<a href="${esc(m._url)}" target="_blank" rel="noopener" download="${label}">${ico("attach")} ${label}</a>`;
  }
+ if(isPoll(m.content))body=pollHtml(m);
  const who=(!mine&&c?.is_group)?`<b class="sender-name">${esc(senderName(m.sender_id))}</b>`:"";
  let quote="";
  if(m.reply_to){
@@ -255,7 +258,7 @@ function messageBubble(m){
  }
  let tick="";
  if(mine)tick=c?.is_group?`<span class="tick">✓</span>`:m.seen_at?`<span class="tick seen">✓✓</span>`:m.delivered_at?`<span class="tick">✓✓</span>`:`<span class="tick">✓</span>`;
- return `<div class="bubble ${mine?"me":"them"}" data-mid="${m.id}">${who}${quote}${body}<small>${m.disappear_after?'<span class="vanish-ic">⏱</span>':""}${fmt(m.created_at)}${tick}</small></div>`;
+ return `<div class="bubble ${mine?"me":"them"}" data-mid="${m.id}">${who}${quote}${body}<small>${m.disappear_after?'<span class="vanish-ic">⏱</span>':""}${state.starred&&state.starred.has(m.id)?'<span class="star-ic">★</span>':""}${fmt(m.created_at)}${tick}</small>${reactChips(m)}</div>`;
 }
 async function loadMedia(id){
  const m=state.messages.find(x=>x.id===id);if(!m)return;
@@ -284,12 +287,14 @@ async function loadMessages(c){
  state.messages=(data||[]).filter(m=>!isExpired(m));if((data||[]).some(isExpired))purgeChatSoon(c.id);
  await Promise.all(state.messages.filter(m=>m.file_path).map(async m=>{m._url=await signedUrl(m.file_path)}));
  if(!c.is_group)markSeen(c.id);
+ probeChannels();loadExtras();loadVotes();
 }
 async function sendMessage(e){
  e.preventDefault();
  const input=document.getElementById("msg"), text=input.value.trim(), c=state.chats[state.activeChat];
  if(!text||!c)return;
  if(msgLocked(c)){alert("Follow "+c.name+" to send messages");return}
+ if(isBlockedChat(c)){alert("Messaging is not available with this user.");return}
  const reply=state.replyTo;
  const {data,error}=await sb.from("messages").insert({chat_id:c.id,sender_id:uid(),receiver_id:c.is_group?null:c.user_id,content:text,message_type:"text",reply_to:reply?reply.id:null}).select().single();
  if(error)return alert(error.message);
@@ -304,6 +309,7 @@ function emoji(){const i=document.getElementById("msg");if(i){i.value+=" 😊";i
 async function uploadMedia(file){
  const c=state.chats[state.activeChat];if(!file||!c)return;
  if(msgLocked(c)){alert("Follow "+c.name+" to send messages");return}
+ if(isBlockedChat(c)){alert("Messaging is not available with this user.");return}
  const path=`${uid()}/${crypto.randomUUID()}-${file.name.replace(/[^a-zA-Z0-9._-]/g,"_")}`;
  const {error}=await sb.storage.from("ntalk-media").upload(path,file,{contentType:file.type||"application/octet-stream",upsert:false});
  if(error)return alert(error.message);
@@ -312,7 +318,7 @@ async function uploadMedia(file){
  const {data,error:me}=await sb.from("messages").insert({chat_id:c.id,sender_id:uid(),receiver_id:c.is_group?null:c.user_id,content:"",message_type:type,file_path:path,file_name:file.name,file_size:file.size,mime_type:file.type,reply_to:reply?reply.id:null}).select().single();
  if(me)return alert(me.message);
  state.replyTo=null;state.forceScroll=true;state.stickUntil=Date.now()+2500;
- data._url=await signedUrl(path);state.messages.push(data);c.msg=type==="image"?"Photo":type==="video"?"Video":"File";c.time=data.created_at;c.hasMsg=true;render();scrollMessages();
+ data._url=await signedUrl(path);state.messages.push(data);c.msg=type==="image"?"Photo":type==="video"?"Video":type==="audio"?"🎤 Voice message":"File";c.time=data.created_at;c.hasMsg=true;render();scrollMessages();
  pushNotify({type:"message",message_id:data.id});
 }
 async function subscribeMessageChannel(){
@@ -365,7 +371,7 @@ async function onNewMessage(payload){
  const visible=isOpen&&!document.hidden;
  if(m.file_path)m._url=await signedUrl(m.file_path);
  if(isOpen&&!state.messages.some(x=>x.id===m.id))state.messages.push(m);
- c.msg=reelPrev(m.content)||(m.message_type==="image"?"Photo":m.message_type==="video"?"Video":"File");
+ c.msg=reelPrev(m.content)||(m.message_type==="image"?"Photo":m.message_type==="video"?"Video":m.message_type==="audio"?"🎤 Voice message":"File");
  c.time=m.created_at;
  if(!c.is_group){
    const now=new Date().toISOString();
@@ -391,6 +397,7 @@ async function setupTyping(){
  .subscribe();
 }
 async function notifyTyping(value){
+ if(hideTyping())return;
  const c=state.chats[state.activeChat];if(!state.typingCh||!c||c.is_group)return;
  try{await state.typingCh.send({type:"broadcast",event:"typing",payload:{from:uid(),chat_id:c.id,value}})}catch{}
 }
@@ -436,7 +443,7 @@ const notifStatus=()=>!("Notification" in window)?"Unsupported":Notification.per
 
 /* ---------- groups ---------- */
 function groupsView(){
- const rows=state.chats.map((c,i)=>c.is_group&&!isSecret(c.id)?groupRow(c,i):"").join("");
+ const rows=state.archOpen==="group"?archivedHtml("group"):archivedRow("group")+state.chats.map((c,i)=>c.is_group&&!isSecret(c.id)&&!prefOf(c.id).archived?groupRow(c,i):"").join("");
  return `<section class="chat-list"><header class="list-head"><div><h2>Groups</h2><p>Chat with many people</p></div><button class="round" onclick="openGroupModal()" title="New group">${ico("plus")}</button></header><div id="directoryRows">${rows||`<div class="empty-small">No groups yet. Tap <b>+</b> to create one.</div>`}</div></section>`;
 }
 function closeModal(){document.getElementById("modalRoot")?.remove()}
@@ -664,6 +671,7 @@ function callTarget(){return state.chats[state.activeChat]?.user_id}
 async function startCall(type,userId,nameHint){
  if(state.call||state.gcall||state.ginvite)return;
  const to=userId||callTarget();if(!to)return alert("Open a chat first.");
+ if(isBlockedUser(to))return alert("You can't call this user.");
  const person=state.people.find(p=>p.id===to);const otherName=nameHint||person?.display_name||(state.chats[state.activeChat]?.user_id===to?state.chats[state.activeChat].name:"")||"NTalk user";
  if(!navigator.mediaDevices?.getUserMedia)return alert("Microphone/camera access is unavailable. Use HTTPS.");
  getAudio();
@@ -690,6 +698,7 @@ async function startCall(type,userId,nameHint){
 async function onSignal(p){
  if(typeof p.kind==="string"&&p.kind.indexOf("g_")===0)return onGroupSignal(p);
  if(p.kind==="offer"){
+   if(isBlockedUser(p.from))return;
    if(state.call||state.gcall||state.ginvite){
      if(state.call&&state.call.role==="callee"&&state.call.to===p.from)signal({kind:"ringing",to:p.from});
      else signal({kind:"busy",to:p.from});
@@ -718,6 +727,9 @@ async function onSignal(p){
  else if(p.kind==="ice"){
    try{if(peer&&peer.remoteDescription)await peer.addIceCandidate(p.candidate);else pendingIce.push(p.candidate)}catch(e){console.warn("ice",e)}
  }
+ else if(p.kind==="creact"){
+   if(state.call&&state.call.to===p.from)floatEmoji(p.emoji);
+ }
  else if(p.kind==="busy"){
    const c=state.call;if(c&&c.role==="caller"&&c.to===p.from){showToast("Call","User is busy on another call","");endCall(false,"busy")}
  }
@@ -726,7 +738,7 @@ async function onSignal(p){
  }
  else if(p.kind==="hangup"){
    const c=state.call;
-   if(c&&c.to===p.from){if(c.role==="callee"&&!c.accepted)showToast("Missed call","From "+c.otherName,"");endCall(false)}
+   if(c&&c.to===p.from){if(c.role==="callee"&&!c.accepted)showMissedCall(c);endCall(false)}
  }
 }
 async function acceptCall(){
@@ -759,7 +771,7 @@ function updateCallStatus(s){
 function showCallOverlay(){
  pauseShorts();
  document.querySelector(".call-overlay")?.remove();const c=state.call,video=c.type==="video";
- document.body.insertAdjacentHTML("beforeend",`<div class="call-overlay ${video?"video":""}"><button class="close-call" onclick="endCall(true)">${ico("x")}</button><div class="call-main">${video?`<video id="remoteVideo" class="remote-video" autoplay playsinline></video><div id="remoteAvatar" class="video-avatar">${esc(avatarName(c.otherName))}</div><video id="localVideo" class="local-video" autoplay muted playsinline></video>`:`<audio id="remoteVideo" autoplay playsinline></audio><div id="remoteAvatar" class="call-avatar">${esc(avatarName(c.otherName))}</div>`}<div class="call-title"><h1>${video?"Video Call":"Voice Call"}</h1><h2>${esc(c.otherName)}</h2><p id="callStatus">${esc(c.status)}</p></div><div class="call-controls"><button onclick="toggleMute(this)">${ico("mic")}</button>${video?`<button onclick="toggleCamera(this)">${ico("camera")}</button>`:""}<button onclick="toggleSpeaker(this)" title="Speaker">${ico("speaker")}</button><button onclick="minimizeCall()" title="Minimize">${ico("minimize")}</button><button class="end" onclick="endCall(true)">${ico("phone")}</button></div></div></div>`);
+ document.body.insertAdjacentHTML("beforeend",`<div class="call-overlay ${video?"video":""}"><button class="close-call" onclick="endCall(true)">${ico("x")}</button><div class="call-main">${video?`<video id="remoteVideo" class="remote-video" autoplay playsinline></video><div id="remoteAvatar" class="video-avatar">${esc(avatarName(c.otherName))}</div><video id="localVideo" class="local-video" autoplay muted playsinline></video>`:`<audio id="remoteVideo" autoplay playsinline></audio><div id="remoteAvatar" class="call-avatar">${esc(avatarName(c.otherName))}</div>`}<div class="call-title"><h1>${video?"Video Call":"Voice Call"}</h1><h2>${esc(c.otherName)}</h2><p id="callStatus">${esc(c.status)}</p></div><div class="call-controls"><button onclick="toggleMute(this)">${ico("mic")}</button>${video?`<button onclick="toggleCamera(this)">${ico("camera")}</button>`:""}<button onclick="toggleSpeaker(this)" title="Speaker">${ico("speaker")}</button><button onclick="callReactMenu()" title="React">😊</button><button onclick="minimizeCall()" title="Minimize">${ico("minimize")}</button><button class="end" onclick="endCall(true)">${ico("phone")}</button></div></div></div>`);
  if(video&&localStream){const v=document.getElementById("localVideo");v.srcObject=localStream;v.play?.().catch(()=>{})}
  attachRemote();
 }
@@ -849,6 +861,526 @@ function bindMiniCall(el){
  ui.addEventListener("click",()=>{if(!moved)expandCall();moved=false});
 }
 window.addEventListener("resize",()=>{const el=callScreen();if(el&&el.classList.contains("mini-video")&&el.style.left)placeMiniCall(el,parseFloat(el.style.left),parseFloat(el.style.top))});
+
+/* =====================  BATCH 1: reactions, star, forward, search, archive, wallpaper, mention  ===================== */
+const SQL_HINT="\nRun supabase_new_features.sql in Supabase SQL Editor once.";
+const reactsOf=id=>(state.reacts&&state.reacts.get(id))||[];
+async function loadExtras(){
+ if(!hasSupabase||!uid())return;
+ const cid=state.chats[state.activeChat]?.id,ids=(state.messages||[]).map(m=>m.id);
+ if(!ids.length)return;
+ const reacts=new Map(),starred=new Set();let ok=true;
+ for(let i=0;i<ids.length&&ok;i+=150){
+  const part=ids.slice(i,i+150);
+  const r=await sb.from("message_reactions").select("message_id,user_id,emoji").in("message_id",part);
+  if(r.error){ok=false;break}
+  (r.data||[]).forEach(x=>{if(!reacts.has(x.message_id))reacts.set(x.message_id,[]);reacts.get(x.message_id).push({user_id:x.user_id,emoji:x.emoji})});
+  const q=await sb.from("starred_messages").select("message_id").eq("user_id",uid()).in("message_id",part);
+  if(!q.error)(q.data||[]).forEach(x=>starred.add(x.message_id));
+ }
+ state.reactOK=ok;if(!ok)return;
+ if(state.chats[state.activeChat]?.id!==cid)return;
+ state.reacts=reacts;state.starred=starred;
+ ensureReactChannel();
+ if(reacts.size||starred.size)render();
+}
+function ensureReactChannel(){
+ // separate channel: if the table is missing it can never break the message channel
+ if(state.reactCh&&state.reactChUser===uid())return;
+ try{if(state.reactCh)sb.removeChannel(state.reactCh)}catch{}
+ state.reactChUser=uid();
+ state.reactCh=sb.channel("ntalk-reacts-"+uid()).on("postgres_changes",{event:"*",schema:"public",table:"message_reactions"},onReactChange).subscribe();
+}
+function onReactChange(p){
+ const row=(p.new&&p.new.message_id)?p.new:p.old;if(!row||!row.message_id||!row.user_id)return;
+ if(!(state.messages||[]).some(m=>m.id===row.message_id))return;
+ if(!state.reacts)state.reacts=new Map();
+ const arr=reactsOf(row.message_id).filter(r=>r.user_id!==row.user_id);
+ if(p.eventType!=="DELETE"&&p.new&&p.new.emoji)arr.push({user_id:row.user_id,emoji:p.new.emoji});
+ state.reacts.set(row.message_id,arr);render();
+}
+function reactChips(m){
+ const arr=reactsOf(m.id);if(!arr.length)return"";
+ const g=new Map();arr.forEach(r=>{const o=g.get(r.emoji)||{n:0,me:false};o.n++;if(r.user_id===uid())o.me=true;g.set(r.emoji,o)});
+ return `<div class="react-row">${[...g].map(([e,o])=>`<button class="rc${o.me?" mine":""}" onclick="toggleReact('${m.id}','${e}')">${e}${o.n>1?`<i>${o.n}</i>`:""}</button>`).join("")}</div>`;
+}
+async function toggleReact(id,emoji){
+ closeModal();
+ if(!state.reacts)state.reacts=new Map();
+ const mine=reactsOf(id).find(r=>r.user_id===uid()),same=!!mine&&mine.emoji===emoji;
+ const arr=reactsOf(id).filter(r=>r.user_id!==uid());if(!same)arr.push({user_id:uid(),emoji});
+ state.reacts.set(id,arr);render();
+ const q=same?sb.from("message_reactions").delete().eq("message_id",id).eq("user_id",uid()):sb.from("message_reactions").upsert({message_id:id,user_id:uid(),emoji},{onConflict:"message_id,user_id"});
+ const {error}=await q;
+ if(error){alert(error.message+SQL_HINT);loadExtras()}
+}
+async function toggleStar(id){
+ closeModal();
+ if(!state.starred)state.starred=new Set();
+ const was=state.starred.has(id);
+ if(was)state.starred.delete(id);else state.starred.add(id);
+ render();
+ const {error}=await(was?sb.from("starred_messages").delete().eq("message_id",id).eq("user_id",uid()):sb.from("starred_messages").upsert({message_id:id,user_id:uid()},{onConflict:"user_id,message_id"}));
+ if(error){if(was)state.starred.add(id);else state.starred.delete(id);render();alert(error.message+SQL_HINT)}
+}
+async function openStarred(cid){
+ closeModal();
+ const {data,error}=await sb.from("starred_messages").select("message_id,created_at,messages!inner(id,chat_id,sender_id,content,file_name,mime_type,created_at,deleted_at)").eq("user_id",uid()).eq("messages.chat_id",cid).order("created_at",{ascending:false});
+ if(error)return alert(error.message+SQL_HINT);
+ const rows=(data||[]).filter(r=>r.messages&&!r.messages.deleted_at).map(r=>{const m=r.messages;
+  return `<button class="menu-btn star-item" onclick="gotoStar('${cid}','${m.id}')"><b>${m.sender_id===uid()?"You":esc(senderName(m.sender_id))}</b> <small>${esc(new Date(m.created_at).toLocaleDateString())}</small><span>${esc(msgSnippet(m))}</span></button>`}).join("");
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>★ Starred messages</h3><div class="pick-list">${rows||`<div class="empty-small">No starred messages in this chat.<br>Long-press a message and tap Star.</div>`}</div><button class="menu-btn" onclick="closeModal()">Close</button></div></div>`);
+}
+async function gotoStar(cid,mid){
+ closeModal();
+ const k=state.chats.findIndex(c=>c.id===cid);if(k<0)return;
+ if(state.chats[state.activeChat]?.id!==cid)await openChat(k);
+ setTimeout(()=>jumpToMsg(mid),200);
+}
+/* forward */
+function openForward(id){
+ closeModal();
+ const list=state.chats.filter(c=>!isSecret(c.id)&&!msgLocked(c));
+ const rows=list.map(c=>`<button class="pick-row fw-row" onclick="sendForward('${id}','${c.id}')">${c.is_group?`<div class="avatar sm group">${ico("users")}</div>`:avatarBox(c.name,c.avatar_url,"sm")}<span class="grow">${esc(c.name)}</span></button>`).join("");
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>Forward to…</h3><div class="pick-list">${rows||`<div class="empty-small">No chats to forward to.</div>`}</div><button class="menu-btn" onclick="closeModal()">Cancel</button></div></div>`);
+}
+async function sendForward(mid,cid){
+ closeModal();
+ const m=state.messages.find(x=>x.id===mid),c=state.chats.find(x=>x.id===cid);
+ if(!m||!c||m.deleted_at)return;
+ const row={chat_id:c.id,sender_id:uid(),receiver_id:c.is_group?null:c.user_id,content:m.content||"",message_type:m.message_type||"text"};
+ if(m.file_path){
+  const path=`${uid()}/${crypto.randomUUID()}-${String(m.file_name||"file").replace(/[^a-zA-Z0-9._-]/g,"_")}`;
+  const cp=await sb.storage.from("ntalk-media").copy(m.file_path,path);
+  if(cp.error)return alert("Could not forward this file: "+cp.error.message);
+  Object.assign(row,{file_path:path,file_name:m.file_name,file_size:m.file_size,mime_type:m.mime_type});
+ }
+ const {data,error}=await sb.from("messages").insert(row).select().single();
+ if(error)return alert(error.message);
+ c.msg=m.content||msgSnippet(m);c.time=data.created_at;c.hasMsg=true;
+ if(state.chats[state.activeChat]?.id===c.id){if(data.file_path)data._url=await signedUrl(data.file_path);state.messages.push(data);state.forceScroll=true}
+ resortChats();render();
+ pushNotify({type:"message",message_id:data.id});
+ showToast("Forwarded","Sent to "+c.name,c.id);
+}
+/* search in chat */
+async function openChatSearch(id){
+ closeModal();
+ const k=state.chats.findIndex(c=>c.id===id);if(k<0)return;
+ if(state.chats[state.activeChat]?.id!==id)await openChat(k);
+ state.csOpen=true;state.csQ="";state.csI=0;drawChatSearch(true);
+}
+function csHits(){const q=String(state.csQ||"").trim().toLowerCase();if(!q)return[];return(state.messages||[]).filter(m=>!m.deleted_at&&String(m.content||m.file_name||"").toLowerCase().includes(q)).map(m=>m.id)}
+function drawChatSearch(focus){
+ if(!state.csOpen)return;
+ const conv=document.querySelector(".conversation");if(!conv){state.csOpen=false;return}
+ const old=document.getElementById("csIn"),had=focus||(old&&document.activeElement===old),pos=old?old.selectionStart:0;
+ document.getElementById("chatSearch")?.remove();
+ conv.querySelector(".chat-head")?.insertAdjacentHTML("afterend",`<div id="chatSearch" class="cs-bar"><input id="csIn" autocomplete="off" placeholder="Search in this chat…" value="${esc(state.csQ||"")}" oninput="csRun(this.value)"><small id="csCount"></small><button type="button" onclick="csStep(-1)">▲</button><button type="button" onclick="csStep(1)">▼</button><button type="button" onclick="closeChatSearch()">✕</button></div>`);
+ const inp=document.getElementById("csIn");if(inp&&had){inp.focus();try{inp.setSelectionRange(pos,pos)}catch{}}
+ csPaint();
+}
+function csPaint(){
+ document.querySelectorAll(".bubble.cs-hit,.bubble.cs-cur").forEach(b=>b.classList.remove("cs-hit","cs-cur"));
+ const cnt=document.getElementById("csCount");
+ if(!state.csOpen){if(cnt)cnt.textContent="";return}
+ const hits=csHits();if(state.csI>=hits.length||state.csI<0)state.csI=Math.max(0,hits.length-1);
+ hits.forEach((id,i)=>document.querySelector(`.bubble[data-mid="${id}"]`)?.classList.add(i===state.csI?"cs-cur":"cs-hit"));
+ if(cnt)cnt.textContent=String(state.csQ||"").trim()?(hits.length?`${state.csI+1}/${hits.length}`:"0"):"";
+}
+function csRun(v){state.csQ=v;state.csI=1e9;csPaint();const h=csHits();if(h.length)jumpToMsg(h[state.csI])}
+function csStep(d){const h=csHits();if(!h.length)return;state.csI=(state.csI+d+h.length)%h.length;csPaint();jumpToMsg(h[state.csI])}
+function closeChatSearch(){state.csOpen=false;state.csQ="";document.getElementById("chatSearch")?.remove();csPaint()}
+/* archive */
+function archLayer(){return (state.archOpen==="chat"&&state.page==="chats")||(state.archOpen==="group"&&state.page==="groups")}
+function archivedList(kind){return state.chats.filter(c=>!!prefOf(c.id).archived&&!isSecret(c.id)&&(kind==="group"?c.is_group:!c.is_group))}
+function archivedRow(kind){
+ const l=archivedList(kind);if(!l.length)return"";
+ const u=l.reduce((t,c)=>t+(c.unread||0),0);
+ return `<button class="chat-row arch-row" onclick="openArchived('${kind}')"><div class="avatar sm">🗄</div><div class="chat-info"><b>Archived</b><span>${l.length} ${kind==="group"?"group":"chat"}${l.length>1?"s":""}${u?` · ${u} unread`:""}</span></div></button>`;
+}
+function archivedHtml(kind){
+ const l=archivedList(kind);
+ return `<button class="chat-row arch-row" onclick="closeArchived()"><div class="avatar sm">‹</div><div class="chat-info"><b>Archived</b><span>Tap to go back</span></div></button>`+
+  (l.map(c=>kind==="group"?groupRow(c,state.chats.indexOf(c)):chatRow(c,state.chats.indexOf(c))).join("")||`<div class="empty-small">Nothing archived.</div>`);
+}
+function openArchived(kind){state.archOpen=kind;render()}
+function closeArchived(){state.archOpen=null;render()}
+async function toggleArchive(id){
+ closeModal();
+ const want=!prefOf(id).archived;
+ if(!(await setPref(id,{archived:want})))return;
+ if(want&&state.chats[state.activeChat]?.id===id){state.activeChat=null;state.messages=[]}
+ render();
+ showToast(want?"Archived":"Unarchived",want?"Find it under Archived at the top of the list":"Chat is back in the list","");
+}
+/* wallpaper */
+const WALLS={none:["Default",""],rose:["Rose","linear-gradient(160deg,#3a0f2c,#7a1f55)"],night:["Night","linear-gradient(160deg,#0b1026,#1b2a5c)"],forest:["Forest","linear-gradient(160deg,#07241a,#14573a)"],sunset:["Sunset","linear-gradient(160deg,#3b1244,#c2410c)"],ocean:["Ocean","linear-gradient(160deg,#062a3b,#0e7490)"],black:["Black","#000"]};
+function wallStyle(id){const w=WALLS[prefOf(id).wallpaper];return w&&w[1]?`background:${w[1]}`:""}
+function openWallpaper(id){
+ closeModal();
+ const cur=prefOf(id).wallpaper||"none";
+ const sw=Object.entries(WALLS).map(([k,[n,g]])=>`<button class="wp-sw${k===cur?" on":""}" style="${g?`background:${g}`:""}" onclick="setWallpaper('${id}','${k}')"><span>${n}</span></button>`).join("");
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>Chat wallpaper</h3><p class="muted">Only you see this wallpaper.</p><div class="wp-grid">${sw}</div><button class="menu-btn" onclick="closeModal()">Cancel</button></div></div>`);
+}
+async function setWallpaper(id,key){
+ closeModal();
+ if(!(await setPref(id,{wallpaper:key==="none"?null:key})))return;
+ render();
+}
+/* @mention (groups) */
+function mentionHtml(h){
+ const c=state.chats[state.activeChat];if(!c||!c.is_group||h.indexOf("@")<0)return h;
+ const me=String(state.user?.username||"").toLowerCase();
+ return h.replace(/(^|\s)@([A-Za-z0-9_.]+)/g,(all,sp,u)=>{
+  const l=u.toLowerCase();
+  if(l===me)return `${sp}<span class="mention me">@${u}</span>`;
+  return state.people.some(p=>String(p.username||"").toLowerCase()===l)?`${sp}<span class="mention">@${u}</span>`:all;
+ });
+}
+function closeMentionBox(){document.getElementById("mentionBox")?.remove()}
+function mentionCheck(inp){
+ const c=state.chats[state.activeChat];
+ const m=c&&c.is_group?/(^|\s)@([\w.]*)$/.exec(inp.value.slice(0,inp.selectionStart||0)):null;
+ if(!m){closeMentionBox();return}
+ if(!c._mem){c._mem=[];sb.rpc("group_members",{cid:c.id}).then(r=>{c._mem=(r.data||[]).filter(x=>x.user_id!==uid());mentionCheck(inp)});return}
+ const q=m[2].toLowerCase();
+ const list=c._mem.filter(x=>String(x.username||"").toLowerCase().startsWith(q)||String(x.full_name||"").toLowerCase().startsWith(q)).slice(0,5);
+ closeMentionBox();if(!list.length)return;
+ document.querySelector(".conversation")?.insertAdjacentHTML("beforeend",`<div id="mentionBox" class="mention-box">${list.map(x=>`<button type="button" onpointerdown="event.preventDefault();pickMention('${esc(x.username)}')"><b>${esc(x.full_name||x.username)}</b><small>@${esc(x.username)}</small></button>`).join("")}</div>`);
+}
+function pickMention(u){
+ const inp=document.getElementById("msg");if(!inp)return;
+ const pos=inp.selectionStart||inp.value.length,before=inp.value.slice(0,pos).replace(/@[\w.]*$/,"@"+u+" ");
+ inp.value=before+inp.value.slice(pos);inp.focus();inp.setSelectionRange(before.length,before.length);
+ closeMentionBox();typingChanged(inp.value);
+}
+document.addEventListener("input",e=>{if(e.target&&e.target.id==="msg")mentionCheck(e.target)});
+
+/* =====================  BATCH 2-4: voice, polls, block/report, privacy, backup, shorts extras, calls, app lock  ===================== */
+/* ---- voice messages ---- */
+async function toggleRecord(){
+ if(state.rec){stopRecord(true);return}
+ const c=state.chats[state.activeChat];if(!c)return;
+ if(state.call||state.gcall)return alert("Finish the call first.");
+ if(isBlockedChat(c)||msgLocked(c))return;
+ if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia||typeof MediaRecorder==="undefined")return alert("Voice recording is not supported on this device.");
+ let stream;try{stream=await navigator.mediaDevices.getUserMedia({audio:true})}catch(e){return alert("Microphone permission denied: "+e.message)}
+ const mime=["audio/webm;codecs=opus","audio/webm","audio/mp4","audio/ogg"].find(t=>MediaRecorder.isTypeSupported&&MediaRecorder.isTypeSupported(t))||"";
+ let mr;try{mr=new MediaRecorder(stream,mime?{mimeType:mime}:undefined)}catch(e){stream.getTracks().forEach(t=>t.stop());return alert("Could not start recording: "+e.message)}
+ const r={mr,stream,chunks:[],chatId:c.id,t0:Date.now(),mime:mr.mimeType||mime||"audio/webm"};
+ mr.ondataavailable=e=>{if(e.data&&e.data.size)r.chunks.push(e.data)};
+ state.rec=r;mr.start(250);
+ r.timer=setInterval(()=>{const t=Math.floor((Date.now()-r.t0)/1000),el=document.getElementById("recTime");if(el)el.textContent=Math.floor(t/60)+":"+String(t%60).padStart(2,"0");if(t>=300)stopRecord(true)},250);
+ drawRecBar();
+}
+function drawRecBar(){
+ const r=state.rec;if(!r)return;
+ const conv=document.querySelector(".conversation");
+ if(!conv||state.chats[state.activeChat]?.id!==r.chatId){stopRecord(false);return}
+ if(document.getElementById("recBar"))return;
+ conv.classList.add("is-rec");
+ conv.insertAdjacentHTML("beforeend",`<div id="recBar" class="rec-bar"><span class="rec-dot"></span><b id="recTime">0:00</b><span class="grow muted">Recording…</span><button type="button" onclick="stopRecord(false)" title="Discard">🗑</button><button type="button" class="send" onclick="stopRecord(true)" title="Send">${ico("send")}</button></div>`);
+}
+function stopRecord(send){
+ const r=state.rec;if(!r)return;
+ state.rec=null;clearInterval(r.timer);
+ document.getElementById("recBar")?.remove();document.querySelector(".conversation")?.classList.remove("is-rec");
+ r.mr.onstop=async()=>{
+  r.stream.getTracks().forEach(t=>t.stop());
+  if(!send)return;
+  if(Date.now()-r.t0<800){showToast("Voice message","Hold on a little longer","");return}
+  if(state.chats[state.activeChat]?.id!==r.chatId){showToast("Voice message","Chat changed, not sent","");return}
+  const base=String(r.mime||"audio/webm").split(";")[0],ext=base.includes("mp4")?"m4a":base.includes("ogg")?"ogg":"webm";
+  await uploadMedia(new File([new Blob(r.chunks,{type:base})],`voice-${Date.now()}.${ext}`,{type:base}));
+ };
+ try{r.mr.stop()}catch{r.stream.getTracks().forEach(t=>t.stop())}
+}
+/* realtime channels are opened only after we know the tables exist (so a missing table can never affect chat) */
+async function probeChannels(){
+ if(!hasSupabase||!uid()||state.probed===uid())return;
+ state.probed=uid();
+ const a=await sb.from("message_reactions").select("message_id").limit(1);if(!a.error)ensureReactChannel();
+ const b=await sb.from("poll_votes").select("message_id").limit(1);if(!b.error)ensurePollChannel();
+}
+/* ---- polls ---- */
+const POLL_TAG="[[ntalk-poll]]";
+const isPoll=t=>typeof t==="string"&&t.startsWith(POLL_TAG);
+function pollOf(m){try{const p=JSON.parse(String(m.content).slice(POLL_TAG.length));return p&&p.q&&Array.isArray(p.o)?p:null}catch{return null}}
+const votesOf=id=>(state.votes&&state.votes.get(id))||[];
+function pollHtml(m){
+ const p=pollOf(m);if(!p)return esc(m.content);
+ const v=votesOf(m.id),total=v.length,mine=v.find(x=>x.user_id===uid());
+ return `<div class="poll"><b class="poll-q">📊 ${esc(p.q)}</b>${p.o.map((o,i)=>{const n=v.filter(x=>x.opt===i).length,pct=total?Math.round(n*100/total):0;return `<button type="button" class="poll-opt${mine&&mine.opt===i?" on":""}" onclick="votePoll('${m.id}',${i})"><i style="width:${pct}%"></i><span>${esc(o)}</span><em>${n}</em></button>`}).join("")}<small>${total} vote${total===1?"":"s"}</small></div>`;
+}
+async function loadVotes(){
+ if(!hasSupabase||!uid())return;
+ const cid=state.chats[state.activeChat]?.id,ids=(state.messages||[]).filter(m=>isPoll(m.content)).map(m=>m.id);
+ if(!ids.length)return;
+ const {data,error}=await sb.from("poll_votes").select("message_id,user_id,option_idx").in("message_id",ids);
+ if(error)return;
+ if(state.chats[state.activeChat]?.id!==cid)return;
+ const map=new Map();(data||[]).forEach(r=>{if(!map.has(r.message_id))map.set(r.message_id,[]);map.get(r.message_id).push({user_id:r.user_id,opt:r.option_idx})});
+ state.votes=map;ensurePollChannel();render();
+}
+function ensurePollChannel(){
+ if(state.pollCh&&state.pollChUser===uid())return;
+ try{if(state.pollCh)sb.removeChannel(state.pollCh)}catch{}
+ state.pollChUser=uid();
+ state.pollCh=sb.channel("ntalk-polls-"+uid()).on("postgres_changes",{event:"*",schema:"public",table:"poll_votes"},p=>{
+  const row=(p.new&&p.new.message_id)?p.new:p.old;if(!row||!row.message_id||!row.user_id)return;
+  if(!(state.messages||[]).some(m=>m.id===row.message_id))return;
+  if(!state.votes)state.votes=new Map();
+  const arr=votesOf(row.message_id).filter(x=>x.user_id!==row.user_id);
+  if(p.eventType!=="DELETE"&&p.new&&p.new.option_idx!=null)arr.push({user_id:row.user_id,opt:p.new.option_idx});
+  state.votes.set(row.message_id,arr);render();
+ }).subscribe();
+}
+async function votePoll(mid,i){
+ if(!state.votes)state.votes=new Map();
+ const mine=votesOf(mid).find(x=>x.user_id===uid()),same=!!mine&&mine.opt===i;
+ const arr=votesOf(mid).filter(x=>x.user_id!==uid());if(!same)arr.push({user_id:uid(),opt:i});
+ state.votes.set(mid,arr);render();
+ const {error}=await(same?sb.from("poll_votes").delete().eq("message_id",mid).eq("user_id",uid()):sb.from("poll_votes").upsert({message_id:mid,user_id:uid(),option_idx:i},{onConflict:"message_id,user_id"}));
+ if(error){alert(error.message+SQL_HINT);loadVotes()}
+}
+function openPollCreate(cid){
+ closeModal();
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>📊 Create poll</h3><input id="pollQ" class="m-input" maxlength="120" placeholder="Ask a question" autocomplete="off"><div id="pollOpts"><input class="m-input poll-in" maxlength="60" placeholder="Option 1" autocomplete="off"><input class="m-input poll-in" maxlength="60" placeholder="Option 2" autocomplete="off"></div><button class="menu-btn" type="button" onclick="addPollOpt()">+ Add option</button><div class="modal-actions"><button class="menu-btn" onclick="closeModal()">Cancel</button><button class="menu-btn" onclick="sendPoll('${cid}')">Send poll</button></div></div></div>`);
+}
+function addPollOpt(){const box=document.getElementById("pollOpts");if(!box||box.children.length>=6)return;box.insertAdjacentHTML("beforeend",`<input class="m-input poll-in" maxlength="60" placeholder="Option ${box.children.length+1}" autocomplete="off">`)}
+async function sendPoll(cid){
+ const q=(document.getElementById("pollQ")?.value||"").trim();
+ const o=[...new Set([...document.querySelectorAll(".poll-in")].map(i=>i.value.trim()).filter(Boolean))];
+ if(!q)return alert("Write a question.");
+ if(o.length<2)return alert("Add at least 2 different options.");
+ const c=state.chats.find(x=>x.id===cid);if(!c)return;
+ if(msgLocked(c)){alert("Follow "+c.name+" to send messages");return}
+ if(isBlockedChat(c)){alert("Messaging is not available with this user.");return}
+ closeModal();
+ const {data,error}=await sb.from("messages").insert({chat_id:c.id,sender_id:uid(),receiver_id:c.is_group?null:c.user_id,content:POLL_TAG+JSON.stringify({q,o}),message_type:"text"}).select().single();
+ if(error)return alert(error.message);
+ c.msg="📊 Poll: "+q;c.time=data.created_at;c.hasMsg=true;
+ if(state.chats[state.activeChat]?.id===c.id){state.messages.push(data);state.forceScroll=true}
+ resortChats();render();pushNotify({type:"message",message_id:data.id});
+}
+/* ---- block / report ---- */
+const isBlockedUser=id=>!!id&&((state.blocked&&state.blocked.has(id))||(state.blockedBy&&state.blockedBy.has(id)));
+const isBlockedChat=c=>!!c&&!c.is_group&&isBlockedUser(c.user_id);
+function blockGate(c){
+ if(state.blocked&&state.blocked.has(c.user_id))return `<div class="follow-gate"><span>You blocked <b>${esc(c.name)}</b></span><button class="ig-btn" onclick="toggleBlock('${c.user_id}')">Unblock</button></div>`;
+ return `<div class="follow-gate"><span>Messaging is not available</span></div>`;
+}
+async function loadBlocks(){
+ if(!hasSupabase||!uid())return;
+ const {data,error}=await sb.from("blocks").select("blocker_id,blocked_id");
+ if(error)return;
+ const a=new Set((data||[]).filter(r=>r.blocker_id===uid()).map(r=>r.blocked_id)),b=new Set((data||[]).filter(r=>r.blocked_id===uid()).map(r=>r.blocker_id));
+ const changed=String([...a])!==String([...(state.blocked||[])])||String([...b])!==String([...(state.blockedBy||[])]);
+ state.blocked=a;state.blockedBy=b;
+ if(changed&&state.activeChat!==null)render();
+}
+document.addEventListener("visibilitychange",()=>{if(!document.hidden&&state.user)loadBlocks()});
+async function toggleBlock(id){
+ closeModal();
+ if(!state.blocked)state.blocked=new Set();
+ const was=state.blocked.has(id),name=state.people.find(p=>p.id===id)?.display_name||"this user";
+ if(!was&&!confirm("Block "+name+"? They won't be able to message or call you, and you won't be able to message or call them."))return;
+ if(was)state.blocked.delete(id);else state.blocked.add(id);
+ render();
+ const {error}=await(was?sb.from("blocks").delete().eq("blocker_id",uid()).eq("blocked_id",id):sb.from("blocks").upsert({blocker_id:uid(),blocked_id:id},{onConflict:"blocker_id,blocked_id"}));
+ if(error){if(was)state.blocked.add(id);else state.blocked.delete(id);render();alert(error.message+SQL_HINT)}
+}
+function openBlockedList(){
+ closeModal();
+ const rows=[...(state.blocked||[])].map(id=>{const p=state.people.find(x=>x.id===id);return `<div class="pick-row">${avatarBox(p?.display_name||"User",p?.avatar_url,"sm")}<span class="grow">${esc(p?.display_name||p?.username||"User")}</span><button class="ig-btn" onclick="toggleBlock('${id}');openBlockedList()">Unblock</button></div>`}).join("");
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>Blocked users</h3><div class="pick-list">${rows||`<div class="empty-small">You have not blocked anyone.</div>`}</div><button class="menu-btn" onclick="closeModal()">Close</button></div></div>`);
+}
+const REPORT_REASONS=["Spam","Harassment or bullying","Inappropriate content","Fake account","Something else"];
+function openReport(cid){
+ closeModal();state.rep={cid,reason:""};
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>Report user</h3>${REPORT_REASONS.map(r=>`<button class="menu-btn rep-r" onclick="pickReason(this,'${r}')">${r}</button>`).join("")}<input id="repDetails" class="m-input" maxlength="300" placeholder="Details (optional)" autocomplete="off"><div class="modal-actions"><button class="menu-btn" onclick="closeModal()">Cancel</button><button class="menu-btn" onclick="submitReport()">Send report</button></div></div></div>`);
+}
+function pickReason(b,r){state.rep.reason=r;document.querySelectorAll(".rep-r").forEach(x=>x.classList.remove("on"));b.classList.add("on")}
+async function submitReport(){
+ const rp=state.rep,c=state.chats.find(x=>x.id===rp?.cid);if(!rp||!c)return;
+ if(!rp.reason)return alert("Choose a reason.");
+ const {error}=await sb.from("reports").insert({reporter_id:uid(),reported_user_id:c.user_id,chat_id:c.id,reason:rp.reason,details:(document.getElementById("repDetails")?.value||"").trim()||null});
+ if(error)return alert(error.message+SQL_HINT);
+ closeModal();alert("Report sent. Thank you. You can also block this user from the same menu.");
+}
+/* ---- privacy: hide typing ---- */
+const hideTyping=()=>{try{return localStorage.getItem("ntalk_hide_typing")==="1"}catch{return false}};
+function toggleHideTyping(){try{localStorage.setItem("ntalk_hide_typing",hideTyping()?"0":"1")}catch{}render()}
+/* ---- export / backup ---- */
+async function chatExportText(c){
+ let q=sb.from("messages").select("*").eq("chat_id",c.id);const ca=prefOf(c.id).cleared_at;if(ca)q=q.gt("created_at",ca);
+ const {data,error}=await q.order("created_at",{ascending:true});
+ if(error)throw error;
+ const lines=(data||[]).map(m=>{
+  const who=m.sender_id===uid()?meName():(c.is_group?senderName(m.sender_id):c.name);
+  let t;
+  if(m.deleted_at)t="(deleted message)";
+  else if(isPoll(m.content)){const p=pollOf(m);t=p?`[Poll] ${p.q} — ${p.o.join(" / ")}`:"[Poll]"}
+  else if(m.file_path){const k=(m.mime_type||"").split("/")[0];t=`[${k==="image"?"Photo":k==="video"?"Video":k==="audio"?"Voice/Audio":"File"}] ${m.file_name||""}`}
+  else t=m.content||"";
+  return `[${new Date(m.created_at).toLocaleString()}] ${who}: ${t}`;
+ });
+ return `NTalk chat: ${c.name}\n${lines.join("\n")||"(no messages)"}\n`;
+}
+async function deliverTextFile(name,text){
+ const file=new File([text],name,{type:"text/plain"});
+ if(navigator.canShare&&navigator.canShare({files:[file]})){try{await navigator.share({files:[file],title:name});return}catch(e){if(e&&e.name==="AbortError")return}}
+ if(window.Capacitor&&navigator.clipboard){try{await navigator.clipboard.writeText(text);showToast("Copied","Chat text copied. Paste it into Notes or any app to keep it.","");return}catch{}}
+ const a=document.createElement("a");a.href=URL.createObjectURL(file);a.download=name;document.body.appendChild(a);a.click();
+ setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},4000);
+ showToast("Saved","Check your Downloads","");
+}
+async function exportChat(id){
+ closeModal();const c=state.chats.find(x=>x.id===id);if(!c)return;
+ try{showToast("Export","Preparing…","");await deliverTextFile(`NTalk-${c.name.replace(/[^\w.-]+/g,"_")}.txt`,await chatExportText(c))}catch(e){alert("Export failed: "+(e.message||e))}
+}
+async function backupAllChats(){
+ try{
+  showToast("Backup","Preparing… (secret chats are not included)","");
+  const parts=[];
+  for(const c of state.chats.filter(x=>!isSecret(x.id)))parts.push(await chatExportText(c));
+  await deliverTextFile(`NTalk-backup-${new Date().toISOString().slice(0,10)}.txt`,parts.join("\n----------------------------------------\n\n"));
+ }catch(e){alert("Backup failed: "+(e.message||e))}
+}
+/* ---- shorts: save, hashtags, double-tap like, progress bar ---- */
+const isSaved=id=>!!(state.savedShorts&&state.savedShorts.has(id));
+function paintSaved(){document.querySelectorAll("[data-sv]").forEach(b=>{const on=isSaved(b.dataset.sv),sp=b.querySelector("span");b.classList.toggle("on",on);b.innerHTML=ico("bookmark",on)+(sp?"<span>Save</span>":"")})}
+async function loadSaved(){
+ if(!hasSupabase||!uid())return;
+ const {data,error}=await sb.from("saved_shorts").select("short_id").eq("user_id",uid());
+ if(error)return;
+ state.savedShorts=new Set((data||[]).map(r=>r.short_id));paintSaved();
+}
+async function toggleSaveShort(id){
+ if(!state.savedShorts)state.savedShorts=new Set();
+ const was=state.savedShorts.has(id);
+ if(was)state.savedShorts.delete(id);else state.savedShorts.add(id);
+ paintSaved();if(!was)showToast("Saved","Find it in Profile → Settings → Saved reels","");
+ const {error}=await(was?sb.from("saved_shorts").delete().eq("short_id",id).eq("user_id",uid()):sb.from("saved_shorts").upsert({user_id:uid(),short_id:id},{onConflict:"user_id,short_id"}));
+ if(error){if(was)state.savedShorts.add(id);else state.savedShorts.delete(id);paintSaved();alert(error.message+SQL_HINT)}
+}
+async function openSavedReels(){
+ closeModal();
+ const {data,error}=await sb.from("saved_shorts").select("short_id,created_at,shorts!inner(id,caption,created_at)").eq("user_id",uid()).order("created_at",{ascending:false});
+ if(error)return alert(error.message+SQL_HINT);
+ const rows=(data||[]).filter(r=>r.shorts).map(r=>`<button class="menu-btn star-item" onclick="closeModal();openReelById('${r.shorts.id}')">🎬 <small>${esc(new Date(r.shorts.created_at).toLocaleDateString())}</small><span>${esc(r.shorts.caption||"Reel")}</span></button>`).join("");
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back over-story" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>Saved reels</h3><div class="pick-list">${rows||`<div class="empty-small">Nothing saved yet.<br>Tap the bookmark on a reel.</div>`}</div><button class="menu-btn" onclick="closeModal()">Close</button></div></div>`);
+}
+function hashHtml(h){return String(h).replace(/(^|\s)#([\p{L}\p{N}_]{1,40})/gu,(a,sp,t)=>`${sp}<a class="hashtag" onclick="event.stopPropagation();openHashtag('${t}')">#${t}</a>`)}
+async function openHashtag(tag){
+ closeModal();
+ const {data,error}=await sb.from("shorts").select("id,caption,created_at").ilike("caption","%#"+tag.replace(/_/g,"\\_")+"%").order("created_at",{ascending:false}).limit(40);
+ if(error)return alert(error.message);
+ const re=new RegExp("#"+tag.replace(/[.*+?^${}()|[\]\\]/g,"\\$&")+"(?![\\p{L}\\p{N}_])","iu");
+ const rows=(data||[]).filter(r=>re.test(r.caption||"")).map(r=>`<button class="menu-btn star-item" onclick="closeModal();openReelById('${r.id}')">🎬 <small>${esc(new Date(r.created_at).toLocaleDateString())}</small><span>${esc(r.caption||"")}</span></button>`).join("");
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back over-story" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>#${esc(tag)}</h3><div class="pick-list">${rows||`<div class="empty-small">No reels with this hashtag yet.</div>`}</div><button class="menu-btn" onclick="closeModal()">Close</button></div></div>`);
+}
+document.addEventListener("click",e=>{
+ const v=e.target&&e.target.closest?e.target.closest(".short .short-video,.rf-media .short-video"):null;if(!v)return;
+ e.stopImmediatePropagation();e.preventDefault();
+ const sid=(v.closest("[data-sid]")||{dataset:{}}).dataset.sid,now=Date.now();
+ if(v._tapT&&now-v._tapAt<320){clearTimeout(v._tapT);v._tapT=null;doubleTapLike(v,sid,e);return}
+ v._tapAt=now;
+ v._tapT=setTimeout(()=>{v._tapT=null;if(v.closest(".short"))toggleShortPlay(v);else openReelViewer(sid)},300);
+},true);
+function doubleTapLike(v,sid,e){
+ const r=(state.shortsList||[]).find(x=>x.id===sid);
+ if(r&&!r.liked)likeShort(sid);
+ const host=v.parentElement,b=host.getBoundingClientRect();
+ host.insertAdjacentHTML("beforeend",`<span class="heart-burst" style="left:${Math.round((e.clientX||b.left+b.width/2)-b.left)}px;top:${Math.round((e.clientY||b.top+b.height/2)-b.top)}px">❤️</span>`);
+ const el=host.lastElementChild;setTimeout(()=>el.remove(),800);
+}
+document.addEventListener("timeupdate",e=>{
+ const v=e.target;if(!v||!v.classList||!v.classList.contains("short-video")||!v.duration)return;
+ const host=v.parentElement;let bar=host.querySelector(":scope>.short-prog");
+ if(!bar){host.insertAdjacentHTML("beforeend",`<div class="short-prog"><i></i></div>`);bar=host.querySelector(":scope>.short-prog");bindProg(bar,v)}
+ if(!bar._drag)bar.firstElementChild.style.width=(v.currentTime/v.duration*100)+"%";
+},true);
+function bindProg(bar,v){
+ const seek=e=>{const r=bar.getBoundingClientRect(),p=Math.max(0,Math.min(1,(e.clientX-r.left)/r.width));if(v.duration)v.currentTime=p*v.duration;bar.firstElementChild.style.width=(p*100)+"%"};
+ bar.addEventListener("pointerdown",e=>{e.stopPropagation();bar._drag=true;bar.classList.add("drag");try{bar.setPointerCapture(e.pointerId)}catch{}seek(e)});
+ bar.addEventListener("pointermove",e=>{if(bar._drag)seek(e)});
+ const end=()=>{bar._drag=false;bar.classList.remove("drag")};
+ bar.addEventListener("pointerup",end);bar.addEventListener("pointercancel",end);
+ bar.addEventListener("click",e=>e.stopPropagation());
+}
+/* ---- calls: missed-call callback, reactions ---- */
+function showMissedCall(c){
+ document.getElementById("ntToast")?.remove();
+ const t=document.createElement("div");t.id="ntToast";t.className="toast";
+ t.innerHTML=`<b>Missed ${c.type==="video"?"video ":""}call</b><span>From ${esc(c.otherName)}</span><button class="ig-btn tb" type="button">Call back</button>`;
+ t.querySelector("button").onclick=e=>{e.stopPropagation();t.remove();startCall(c.type,c.to,c.otherName)};
+ document.body.appendChild(t);setTimeout(()=>t.remove(),12000);
+}
+const CALL_EMOJI=["❤️","😂","👍","😮","🎉","🙏"];
+function callReactMenu(){
+ const ov=document.querySelector(".call-overlay:not(.incoming)");if(!ov)return;
+ const old=document.getElementById("callReactTray");if(old){old.remove();return}
+ ov.insertAdjacentHTML("beforeend",`<div id="callReactTray" class="react-tray">${CALL_EMOJI.map(e=>`<button type="button" onclick="sendCallReact('${e}')">${e}</button>`).join("")}</div>`);
+}
+function sendCallReact(e){
+ document.getElementById("callReactTray")?.remove();
+ const c=state.call;if(!c||!CALL_EMOJI.includes(e))return;
+ signal({kind:"creact",to:c.to,emoji:e});floatEmoji(e);
+}
+function floatEmoji(e){
+ if(!CALL_EMOJI.includes(e))return;
+ const el=document.createElement("span");el.className="float-emoji";el.textContent=e;el.style.left=(15+Math.random()*60)+"%";
+ document.body.appendChild(el);setTimeout(()=>el.remove(),2200);
+}
+/* ---- app lock (PIN) ---- */
+const LOCK_KEY="ntalk_applock";
+function lockCfg(){try{return JSON.parse(localStorage.getItem(LOCK_KEY)||"null")}catch{return null}}
+async function pinHash(pin,salt){
+ const t=salt+":"+pin;
+ try{if(window.crypto&&crypto.subtle){const b=await crypto.subtle.digest("SHA-256",new TextEncoder().encode(t));return[...new Uint8Array(b)].map(x=>x.toString(16).padStart(2,"0")).join("")}}catch{}
+ let h1=0xdeadbeef,h2=0x41c6ce57;for(let i=0;i<t.length;i++){const k=t.charCodeAt(i);h1=Math.imul(h1^k,2654435761);h2=Math.imul(h2^k,1597334677)}
+ return "f"+(h1>>>0).toString(16)+(h2>>>0).toString(16);
+}
+function showLock(){
+ if(document.getElementById("appLock")||!lockCfg())return;
+ document.body.insertAdjacentHTML("beforeend",`<div id="appLock" class="app-lock"><div class="al-box"><div class="al-ic">🔒</div><h2>NTalk is locked</h2><input id="alPin" type="password" inputmode="numeric" autocomplete="off" maxlength="6" placeholder="Enter PIN" onkeydown="if(event.key==='Enter')tryUnlock()"><div id="alErr" class="al-err"></div><button class="al-go" type="button" onclick="tryUnlock()">Unlock</button><button class="al-out" type="button" onclick="lockLogout()">Forgot PIN? Log out</button></div></div>`);
+ setTimeout(()=>document.getElementById("alPin")?.focus(),100);
+}
+async function tryUnlock(){
+ const cfg=lockCfg(),inp=document.getElementById("alPin"),err=document.getElementById("alErr");if(!cfg||!inp)return;
+ const until=Number(localStorage.getItem("ntalk_lock_until")||0);
+ if(Date.now()<until){err.textContent="Too many tries. Wait "+Math.ceil((until-Date.now())/1000)+" s.";return}
+ if(await pinHash(inp.value,cfg.salt)===cfg.hash){state.lockFails=0;document.getElementById("appLock")?.remove();return}
+ state.lockFails=(state.lockFails||0)+1;inp.value="";
+ if(state.lockFails>=5){state.lockFails=0;try{localStorage.setItem("ntalk_lock_until",String(Date.now()+30000))}catch{}err.textContent="Too many tries. Wait 30 s."}else err.textContent="Wrong PIN";
+}
+function lockLogout(){if(!confirm("Log out? App lock will be turned off on this device."))return;try{localStorage.removeItem(LOCK_KEY)}catch{}document.getElementById("appLock")?.remove();logout()}
+function openAppLock(){
+ closeModal();const on=!!lockCfg();
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>App lock</h3><p class="muted">${on?"Locked with a PIN on this phone.":"Ask for a PIN when NTalk is opened or comes back after being in the background."}</p>${on?`<input id="alCur" class="m-input" type="password" inputmode="numeric" maxlength="6" placeholder="Current PIN" autocomplete="off">`:""}<input id="alNew" class="m-input" type="password" inputmode="numeric" maxlength="6" placeholder="${on?"New PIN (4-6 digits)":"Choose a PIN (4-6 digits)"}" autocomplete="off"><input id="alNew2" class="m-input" type="password" inputmode="numeric" maxlength="6" placeholder="Repeat PIN" autocomplete="off"><div class="modal-actions"><button class="menu-btn" onclick="closeModal()">Cancel</button><button class="menu-btn" onclick="saveAppLock()">${on?"Change PIN":"Turn on"}</button></div>${on?`<button class="menu-btn" onclick="turnOffAppLock()">Turn off app lock</button>`:""}</div></div>`);
+}
+async function checkCurPin(){const cfg=lockCfg();if(!cfg)return true;return await pinHash(document.getElementById("alCur")?.value||"",cfg.salt)===cfg.hash}
+async function saveAppLock(){
+ if(!(await checkCurPin()))return alert("Current PIN is wrong.");
+ const a=document.getElementById("alNew").value,b=document.getElementById("alNew2").value;
+ if(!/^\d{4,6}$/.test(a))return alert("PIN must be 4 to 6 digits.");
+ if(a!==b)return alert("PINs do not match.");
+ const salt=crypto.randomUUID?crypto.randomUUID():String(Math.random());
+ try{localStorage.setItem(LOCK_KEY,JSON.stringify({salt,hash:await pinHash(a,salt)}))}catch{return alert("Could not save the PIN on this device.")}
+ closeModal();showToast("App lock","Turned on","");render();
+}
+async function turnOffAppLock(){
+ if(!(await checkCurPin()))return alert("Current PIN is wrong.");
+ try{localStorage.removeItem(LOCK_KEY)}catch{}
+ closeModal();showToast("App lock","Turned off","");render();
+}
+document.addEventListener("visibilitychange",()=>{
+ if(document.hidden){state.lockHiddenAt=Date.now();return}
+ if(lockCfg()&&state.lockHiddenAt&&Date.now()-state.lockHiddenAt>15000)showLock();
+});
+showLock();
 
 let deferredPrompt=null;
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredPrompt=e});
@@ -941,6 +1473,7 @@ async function markDeliveredAll(){
 /* =====================  REPLY  ===================== */
 function msgSnippet(m){
  if(m.deleted_at)return "🚫 Deleted message";
+ if(isPoll(m.content)){const p=pollOf(m);return "📊 Poll: "+(p?p.q:"")}
  if(m.content)return m.content;
  const t=m.mime_type||"";
  return t.startsWith("image/")?"📷 Photo":t.startsWith("video/")?"🎥 Video":t.startsWith("audio/")?"🎤 Audio":"📎 "+(m.file_name||"File");
@@ -1506,7 +2039,8 @@ function directoryHtml(){
  const chatUsers=new Set(shown.map(c=>c.user_id));
  const nm=p=>nickOf(p.id)||p.display_name||p.username||"";
  const users=state.people.filter(p=>!chatUsers.has(p.id)&&matchesQuery(nm(p),p.username,q)).sort((a,b)=>nm(a).localeCompare(nm(b)));
- let h="";
+ if(state.archOpen==="chat")return archivedHtml("chat");
+ let h=String(q).trim()?"":archivedRow("chat");
  if(chats.length)h+=`<div class="sec-title">Chats</div>`+chats.map(c=>chatRow(c,state.chats.indexOf(c))).join("");
  if(users.length)h+=`<div class="sec-title">All users</div>`+users.map(personRow).join("");
  if(!h)h=`<div class="empty-small">${String(q).trim()?"No users or chats found.":"No other users have joined yet."}</div>`;
@@ -1660,7 +2194,7 @@ async function initShorts(){
  state.shortsList=[];state.shortsEnd=false;state.shortsLoading=false;state.shortsCursor=null;
  const grid=document.getElementById("reelGrid");if(!grid)return;
  grid.innerHTML=`<div class="reel-empty">Loading reels…</div>`;
- await loadFollowing();
+ await loadFollowing();loadSaved();
  if(gen!==state.reelGen)return;
  await loadMoreShorts(true);
  setupGridObserver();
@@ -1668,7 +2202,7 @@ async function initShorts(){
 const reelCard=r=>{
  const name=r.full_name||r.username||"NTalk",f=isFollowing(r.user_id),liked=!!r.liked;
  const head=r.user_id!==uid()?`<button class="ig-btn rf-follow ${f?"on":""}" data-fuid="${r.user_id}" onclick="toggleFollow('${r.user_id}')">${f?"Following":"Follow"}</button>`:`<button class="rf-del" onclick="deleteShort('${r.id}')" title="Delete">${ico("trash")}</button>`;
- return `<article class="rf-card" data-sid="${r.id}"><header class="rf-head"><span class="su-link" onclick="openIgProfile('${r.user_id}')">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></span>${head}</header><div class="rf-media"><video class="short-video rf-video" src="${esc(r._url||"")}" loop playsinline muted preload="metadata" onclick="openReelViewer('${r.id}')" onerror="shortVideoError('${r.id}')"></video><button class="short-sound rf-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button></div><div class="rf-actions"><button id="fl-${r.id}" class="${liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",liked)}<span>${r.likes||0}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="fc-${r.id}">${r.comments||0}</span></button><button onclick="openReelShare('${r.id}')">${ico("send")}</button></div>${r.caption?`<p class="rf-cap"><b>${esc(name)}</b> ${esc(r.caption)}</p>`:""}</article>`;
+ return `<article class="rf-card" data-sid="${r.id}"><header class="rf-head"><span class="su-link" onclick="openIgProfile('${r.user_id}')">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></span>${head}</header><div class="rf-media"><video class="short-video rf-video" src="${esc(r._url||"")}" loop playsinline muted preload="metadata" onclick="openReelViewer('${r.id}')" onerror="shortVideoError('${r.id}')"></video><button class="short-sound rf-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button></div><div class="rf-actions"><button id="fl-${r.id}" class="${liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",liked)}<span>${r.likes||0}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="fc-${r.id}">${r.comments||0}</span></button><button onclick="openReelShare('${r.id}')">${ico("send")}</button><button class="sv" data-sv="${r.id}" onclick="toggleSaveShort('${r.id}')">${ico("bookmark",isSaved(r.id))}</button></div>${r.caption?`<p class="rf-cap"><b>${esc(name)}</b> ${hashHtml(esc(r.caption))}</p>`:""}</article>`;
 };
 function setupFeedObserver(){
  const root=document.querySelector(".reels-home");if(!root)return;
@@ -1921,7 +2455,7 @@ function reelShareText(r){
  const name=r.full_name||r.username||"NTalk";
  return `🎬 Reel by ${name}${r.caption?": "+String(r.caption).slice(0,60):""}\n${reelLink(r.id)}`;
 }
-const reelPrev=t=>(typeof t==="string"&&/[?&]reel=[0-9a-fA-F-]{36}/.test(t))?"🎬 Reel":t;
+const reelPrev=t=>isPoll(t)?"📊 Poll":(typeof t==="string"&&/[?&]reel=[0-9a-fA-F-]{36}/.test(t))?"🎬 Reel":t;
 function openReelById(id){
  state.reelFocus=id;state.reelTab="foryou";state.activeChat=null;closeIgAll();
  if(state.page==="shorts"&&state.shortsMounted){paintReelTabs();initShorts()}
@@ -1954,7 +2488,7 @@ function nativeShareReel(id){
 }
 function shortItem(r){
  const name=r.full_name||r.username;
- return `<div class="short" data-sid="${r.id}"><video class="short-video" src="${esc(r._url||"")}" loop playsinline preload="metadata" onclick="toggleShortPlay(this)" onerror="shortVideoError('${r.id}')"></video><div class="short-shade"></div><div class="short-info"><div class="short-user"><span class="su-link" onclick="openIgProfile('${r.user_id}')">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></span>${r.user_id!==uid()?`<button class="reel-follow ${isFollowing(r.user_id)?"on":""}" data-fuid="${r.user_id}" onclick="toggleFollow('${r.user_id}')">${isFollowing(r.user_id)?"Following":"Follow"}</button>`:""}</div>${r.caption?`<p>${esc(r.caption)}</p>`:""}</div><div class="short-actions"><button id="sl-${r.id}" class="${r.liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",!!r.liked)}<span>${r.likes}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="sc-${r.id}">${r.comments}</span></button><button onclick="openReelShare('${r.id}')">${ico("send")}<span>Share</span></button><button class="short-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button>${r.user_id===uid()?`<button onclick="deleteShort('${r.id}')">${ico("trash")}</button>`:""}</div></div>`;
+ return `<div class="short" data-sid="${r.id}"><video class="short-video" src="${esc(r._url||"")}" loop playsinline preload="metadata" onclick="toggleShortPlay(this)" onerror="shortVideoError('${r.id}')"></video><div class="short-shade"></div><div class="short-info"><div class="short-user"><span class="su-link" onclick="openIgProfile('${r.user_id}')">${avatarBox(name,r.avatar_url,"sm")}<b>${esc(name)}</b></span>${r.user_id!==uid()?`<button class="reel-follow ${isFollowing(r.user_id)?"on":""}" data-fuid="${r.user_id}" onclick="toggleFollow('${r.user_id}')">${isFollowing(r.user_id)?"Following":"Follow"}</button>`:""}</div>${r.caption?`<p>${hashHtml(esc(r.caption))}</p>`:""}</div><div class="short-actions"><button id="sl-${r.id}" class="${r.liked?"liked":""}" onclick="likeShort('${r.id}')">${ico("heart",!!r.liked)}<span>${r.likes}</span></button><button onclick="openShortComments('${r.id}')">${ico("comment")}<span id="sc-${r.id}">${r.comments}</span></button><button onclick="openReelShare('${r.id}')">${ico("send")}<span>Share</span></button><button class="sv" data-sv="${r.id}" onclick="toggleSaveShort('${r.id}')">${ico("bookmark",isSaved(r.id))}<span>Save</span></button><button class="short-sound" onclick="toggleShortSound()">${ico(shortsSilent()?"mute":"speaker")}</button>${r.user_id===uid()?`<button onclick="deleteShort('${r.id}')">${ico("trash")}</button>`:""}</div></div>`;
 }
 function setupShortsObserver(){
  const box=document.getElementById("shortsScroll");if(!box)return;
@@ -2234,6 +2768,7 @@ function layerCount(){
  if(callBlocksBack())n++;
  if(state.user&&state.activeChat!==null&&(state.page==="chats"||state.page==="groups"))n++;
  if(state.user&&state.secretOpen)n++;
+ if(state.user&&archLayer())n++;
  if(state.user&&state.page!=="chats")n++;
  if(state.user&&state.page==="memos"&&state.memoFrom==="profile")n++;
  return n;
@@ -2250,6 +2785,7 @@ function topLayerClose(){
  if(callBlocksBack()){minimizeCall();return true}
  if(state.activeChat!==null&&(state.page==="chats"||state.page==="groups")){state.activeChat=null;state.messages=[];render();return true}
  if(state.secretOpen){state.secretOpen=false;render();return true}
+ if(archLayer()){state.archOpen=null;render();return true}
  if(state.page!=="chats"){state.page=(state.page==="memos"&&state.memoFrom==="profile")?"profile":"chats";state.shortsMounted=false;render();return true}
  return false;
 }
@@ -2322,14 +2858,15 @@ function injectCriticalCss(){
 const prefOf=id=>(state.prefs&&state.prefs.get(id))||{};
 async function loadPrefs(){
  if(!hasSupabase||!uid())return;
- const {data,error}=await sb.from("chat_prefs").select("chat_id,pinned,muted,cleared_at").eq("owner_id",uid());
+ const {data,error}=await sb.from("chat_prefs").select("*").eq("owner_id",uid());
  if(error){console.warn("chat_prefs",error);if(!state.prefs)state.prefs=new Map();return}
- state.prefs=new Map((data||[]).map(r=>[r.chat_id,{pinned:r.pinned,muted:r.muted,cleared_at:r.cleared_at}]));
+ state.prefs=new Map((data||[]).map(r=>[r.chat_id,{pinned:r.pinned,muted:r.muted,cleared_at:r.cleared_at,archived:!!r.archived,wallpaper:r.wallpaper||null}]));
+ loadBlocks();
 }
 async function setPref(chatId,patch){
  const cur=prefOf(chatId);
  const {error}=await sb.from("chat_prefs").upsert({owner_id:uid(),chat_id:chatId,...patch,updated_at:new Date().toISOString()},{onConflict:"owner_id,chat_id"});
- if(error){alert(error.message+"\nRun supabase_chat_prefs.sql in Supabase first.");return false}
+ if(error){alert(error.message+"\nRun supabase_new_features.sql in Supabase SQL Editor once.");return false}
  if(!state.prefs)state.prefs=new Map();
  state.prefs.set(chatId,{...cur,...patch});return true;
 }
@@ -2364,7 +2901,7 @@ function chatMenuFor(id){
  closeModal();
  const p=prefOf(id),sec=isSecret(id);
  const it=(fn,label,icon)=>`<button class="menu-btn" onclick="${fn}">${ico(icon)} ${label}</button>`;
- document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>${esc(c.name)}</h3>${it(`closeModal();openContactFor('${id}')`,c.is_group?"Group info":"Contact info","user")}${!c.is_group?it(`openDisappearPicker('${id}')`,"Disappearing messages"+(c.disappear?": "+disappearLabel(c.disappear):""),"check"):""}${it(`togglePin('${id}')`,p.pinned?"Unpin chat":"Pin chat","check")}${it(`toggleChatMute('${id}')`,p.muted?"Unmute notifications":"Mute notifications",p.muted?"speaker":"mute")}${c.unread?it(`markChatRead('${id}')`,"Mark as read","check"):""}${it(`toggleSecretChat('${id}')`,sec?"Remove from secret chats":"Move to secret chats","lock")}${it(`clearChat('${id}')`,"Clear chat","trash")}<button class="menu-btn" onclick="closeModal()">Cancel</button></div></div>`);
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>${esc(c.name)}</h3>${it(`closeModal();openContactFor('${id}')`,c.is_group?"Group info":"Contact info","user")}${!c.is_group?it(`openDisappearPicker('${id}')`,"Disappearing messages"+(c.disappear?": "+disappearLabel(c.disappear):""),"check"):""}${it(`togglePin('${id}')`,p.pinned?"Unpin chat":"Pin chat","check")}${it(`toggleChatMute('${id}')`,p.muted?"Unmute notifications":"Mute notifications",p.muted?"speaker":"mute")}${c.unread?it(`markChatRead('${id}')`,"Mark as read","check"):""}${it(`toggleSecretChat('${id}')`,sec?"Remove from secret chats":"Move to secret chats","lock")}${it(`openChatSearch('${id}')`,"Search in chat","search")}${it(`openStarred('${id}')`,"★ Starred messages","check")}${it(`openWallpaper('${id}')`,"Chat wallpaper","film")}${it(`toggleArchive('${id}')`,p.archived?"Unarchive chat":"Archive chat","note")}${it(`openPollCreate('${id}')`,"📊 Create poll","check")}${it(`exportChat('${id}')`,"Export chat (text file)","download")}${!c.is_group?it(`toggleBlock('${c.user_id}')`,state.blocked&&state.blocked.has(c.user_id)?"Unblock user":"Block user","lock")+it(`openReport('${id}')`,"Report user","trash"):""}${it(`clearChat('${id}')`,"Clear chat","trash")}<button class="menu-btn" onclick="closeModal()">Cancel</button></div></div>`);
 }
 function chatInfo(){const c=state.chats[state.activeChat];if(c)chatMenuFor(c.id)}
 async function openContactFor(id){
@@ -2432,7 +2969,7 @@ function profileView(){
  const photo=u.avatar_url?`<img src="${esc(u.avatar_url)}" alt="">`:esc(avatarName(meName()));
  const row=(fn,icon,title,sub)=>`<button class="pf-row" onclick="${fn}"><span class="pf-ic">${ico(icon)}</span><span class="pf-tx"><b>${title}</b>${sub?`<small>${sub}</small>`:""}</span><span class="pf-chev">›</span></button>`;
  const tab=state.pfTab==="settings"?"settings":"reels";
- const settings=`<div class="pf-card">${row("openNoteComposer()","music","Note","Voice note on your profile")}${row("openStatusComposer()","camera","Status","Photo, video or text status")}${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button>`;
+ const settings=`<div class="pf-card">${row("openNoteComposer()","music","Note","Voice note on your profile")}${row("openStatusComposer()","camera","Status","Photo, video or text status")}${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}${row("openAppLock()","lock","App lock",lockCfg()?"On (PIN)":"Off")}${row("toggleHideTyping()","chat","Typing indicator",hideTyping()?"Hidden":"Visible")}${row("openBlockedList()","user","Blocked users",state.blocked&&state.blocked.size?state.blocked.size+" blocked":"None")}${row("openSavedReels()","film","Saved reels","Reels you bookmarked")}${row("backupAllChats()","download","Backup all chats","Save your chats as a text file")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button>`;
  return `<section class="full-page profile pf ig-own"><div class="ig-top"><b>${esc(u.username||"@user")}</b></div><div class="ig-head"><label class="pf-photo ig-photo" title="Change photo">${photo}<span class="pf-cam">${ico("camera")}</span><input type="file" accept="image/*" hidden onchange="changeAvatar(this.files[0])"></label>${igStatsHTML("igs-",uid(),state.followStats)}</div><div class="ig-name">${esc(meName())}</div><div class="ig-actions"><button class="ig-btn" onclick="editProfile()">Edit profile</button><button class="ig-btn" onclick="shareMyProfile()">Share profile</button></div><div class="ig-tabs"><button class="${tab==="reels"?"on":""}" onclick="setPfTab('reels')" title="Reels">${ico("film")}</button><button class="${tab==="settings"?"on":""}" onclick="setPfTab('settings')" title="Settings">${ico("gear")}</button></div>${tab==="reels"?`<div id="pfGrid">${state.pfGridHtml||`<div class="reel-empty">Loading…</div>`}</div>`:settings}</section>`;
 }
 /* =====================  DISAPPEARING MESSAGES + DELETE FOR EVERYONE  ===================== */
@@ -2502,7 +3039,10 @@ async function deleteForEveryone(id){
 function openMsgMenu(id){
  const m=state.messages.find(x=>x.id===id);if(!m||m.deleted_at)return;
  closeModal();
- document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><button class="menu-btn" onclick="replyToMsg('${m.id}')">↩ Reply</button>${m.content?`<button class="menu-btn" onclick="copyMsg('${m.id}')">⧉ Copy</button>`:""}${m.sender_id===uid()?`<button class="menu-btn" onclick="deleteForEveryone('${m.id}')">🗑 Delete for everyone</button>`:""}<button class="menu-btn" onclick="closeModal()">Cancel</button></div></div>`);
+ const mine=((state.reacts&&state.reacts.get(id))||[]).find(r=>r.user_id===uid());
+ const pick=["👍","❤️","😂","😮","😢","🙏"].map(e=>`<button class="rp${mine&&mine.emoji===e?" on":""}" onclick="toggleReact('${m.id}','${e}')">${e}</button>`).join("");
+ const starred=!!(state.starred&&state.starred.has(id));
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><div class="react-pick">${pick}</div><button class="menu-btn" onclick="replyToMsg('${m.id}')">↩ Reply</button>${m.content&&!isPoll(m.content)?`<button class="menu-btn" onclick="copyMsg('${m.id}')">⧉ Copy</button>`:""}<button class="menu-btn" onclick="toggleStar('${m.id}')">${starred?"★ Unstar":"☆ Star"}</button><button class="menu-btn" onclick="openForward('${m.id}')">↪ Forward</button>${m.sender_id===uid()?`<button class="menu-btn" onclick="deleteForEveryone('${m.id}')">🗑 Delete for everyone</button>`:""}<button class="menu-btn" onclick="closeModal()">Cancel</button></div></div>`);
 }
 function onMessageUpdate(payload){
  const m=payload.new;
@@ -2763,6 +3303,8 @@ function render(){
  if(state.page==="shorts"){if(!state.shortsMounted){state.shortsMounted=true;initShorts()}}else state.shortsMounted=false;
  if(state.page==="profile"){loadFollowStats();loadProfileGrid()}
  state.forceScroll=false;
+ if(state.csOpen)drawChatSearch();
+ if(state.rec)drawRecBar();
  scheduleDisappear();
  syncNav();
 }

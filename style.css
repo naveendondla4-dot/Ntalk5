@@ -776,3 +776,69 @@ body.call-bar .toast{top:calc(var(--cbh) + 8px)}
 .rf-actions button.liked{color:#ff4d6d}
 .rf-actions .ui-icon{width:26px;height:26px}
 .rf-cap{margin:2px 12px 8px;font-size:14px;line-height:1.4}
+
+/* ===== NTalk batch 1: reactions, star, forward, search, archive, wallpaper, mention ===== */
+.react-pick{display:flex;justify-content:space-between;gap:4px;margin-bottom:10px;padding:6px;border-radius:30px;background:var(--panel-soft)}
+.react-pick .rp{flex:1;font-size:24px;line-height:1;padding:8px 0;border-radius:50%;background:transparent}
+.react-pick .rp.on{background:rgba(255,77,157,.28)}
+.react-row{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.react-row .rc{display:inline-flex;align-items:center;gap:3px;padding:2px 8px;border-radius:14px;font-size:13px;line-height:1.4;background:rgba(255,255,255,.2);color:inherit}
+.react-row .rc i{font-style:normal;font-size:11px;opacity:.85}
+.react-row .rc.mine{outline:1.5px solid #ff4d9d;background:rgba(255,77,157,.25)}
+.star-ic{color:#ffd54a;margin-right:4px;font-size:10px}
+.star-item b{margin-right:6px}.star-item small{opacity:.6}.star-item span{display:block;opacity:.85;font-weight:400;margin-top:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.fw-row{width:100%;text-align:left;background:transparent;color:var(--text)}
+.mention{color:#ff7ab8;font-weight:700}.mention.me{background:rgba(255,77,157,.25);border-radius:6px;padding:0 3px}
+.conversation{position:relative}
+.mention-box{position:absolute;left:8px;right:8px;bottom:64px;z-index:30;display:flex;flex-direction:column;border-radius:14px;overflow:hidden;background:var(--panel-solid);border:1px solid var(--line);box-shadow:0 10px 30px rgba(0,0,0,.4)}
+.mention-box button{display:flex;align-items:baseline;gap:8px;padding:11px 14px;text-align:left;background:transparent;color:var(--text)}
+.mention-box small{opacity:.6}
+.cs-bar{display:flex;align-items:center;gap:6px;padding:8px 10px;background:var(--panel-solid);border-bottom:1px solid var(--line)}
+.cs-bar input{flex:1;min-width:0;padding:9px 12px;border-radius:12px;background:var(--panel-soft);color:var(--text);border:1px solid var(--line)}
+.cs-bar small{min-width:34px;text-align:center;color:var(--muted)}
+.cs-bar button{width:34px;height:34px;border-radius:50%;background:var(--panel-soft);color:var(--text)}
+.bubble.cs-hit{outline:2px solid rgba(255,213,74,.55)}
+.bubble.cs-cur{outline:3px solid #ffd54a}
+.arch-row .avatar{font-size:18px}
+.wp-grid{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin:10px 0}
+.wp-sw{height:76px;border-radius:14px;border:2px solid var(--line);display:flex;align-items:flex-end;justify-content:center;padding:6px;background:var(--panel-soft);color:#fff;font-size:12px;font-weight:700}
+.wp-sw span{text-shadow:0 1px 4px #000}
+.wp-sw.on{border-color:#ff4d9d}
+
+/* ===== NTalk batch 2-4 ===== */
+.rec-bar{display:none;align-items:center;gap:10px;padding:10px 12px;border-top:1px solid var(--line);background:var(--panel-solid)}
+.is-rec .rec-bar{display:flex}.is-rec .composer{display:none}
+.rec-bar .grow{flex:1}.rec-bar button{width:42px;height:42px;border-radius:50%;background:var(--panel-soft);color:var(--text);font-size:18px}
+.rec-bar .send{background:linear-gradient(135deg,#ff4d9d,#b8327a);color:#fff}
+.rec-dot{width:12px;height:12px;border-radius:50%;background:#ef4444;animation:recBlink 1s infinite}
+@keyframes recBlink{50%{opacity:.25}}
+.mic-btn .ui-icon{width:20px;height:20px}
+.poll{min-width:230px;max-width:100%}.poll-q{display:block;margin-bottom:8px;font-size:15px}
+.poll-opt{position:relative;display:flex;align-items:center;justify-content:space-between;gap:8px;width:100%;margin:5px 0;padding:9px 12px;border-radius:12px;overflow:hidden;text-align:left;background:rgba(255,255,255,.12);color:inherit;border:1.5px solid transparent}
+.poll-opt i{position:absolute;left:0;top:0;bottom:0;background:rgba(255,77,157,.35);transition:width .3s}
+.poll-opt span,.poll-opt em{position:relative}.poll-opt em{font-style:normal;opacity:.85;font-size:12px}
+.poll-opt.on{border-color:#ff4d9d}.poll small{display:block;margin-top:4px;opacity:.7}
+.rep-r.on{outline:2px solid #ff4d9d;background:rgba(255,77,157,.22)}
+.toast .tb{margin-top:8px;padding:7px 16px}
+.react-tray{position:absolute;left:50%;transform:translateX(-50%);bottom:120px;display:flex;gap:6px;padding:8px 10px;border-radius:30px;background:rgba(0,0,0,.6);z-index:5}
+.react-tray button{font-size:26px;line-height:1;padding:6px;background:transparent}
+.float-emoji{position:fixed;bottom:150px;font-size:42px;z-index:900;pointer-events:none;animation:floatUp 2.1s ease-out forwards}
+@keyframes floatUp{0%{transform:translateY(0) scale(.6);opacity:0}15%{opacity:1}100%{transform:translateY(-320px) scale(1.2);opacity:0}}
+.app-lock{position:fixed;inset:0;z-index:100000;display:grid;place-items:center;background:linear-gradient(160deg,#2a0b20,#7a1f55);padding:24px}
+.al-box{width:100%;max-width:320px;text-align:center;color:#fff}
+.al-ic{font-size:48px}.al-box h2{margin:8px 0 18px}
+.al-box input{width:100%;padding:14px;border-radius:14px;border:2px solid rgba(255,255,255,.3);background:rgba(0,0,0,.25);color:#fff;font-size:22px;text-align:center;letter-spacing:8px}
+.al-err{min-height:22px;margin:8px 0;color:#ffb4c8;font-size:14px}
+.al-go{width:100%;padding:13px;border-radius:14px;background:linear-gradient(135deg,#ff4d9d,#b8327a);color:#fff;font-weight:700;font-size:16px}
+.al-out{margin-top:14px;background:transparent;color:rgba(255,255,255,.7);text-decoration:underline}
+.hashtag{color:#ff7ab8;font-weight:600;text-decoration:none}
+.rf-media,.short{position:relative}
+.heart-burst{position:absolute;z-index:6;font-size:76px;line-height:1;margin:-38px 0 0 -38px;pointer-events:none;animation:heartPop .8s ease-out forwards}
+@keyframes heartPop{0%{transform:scale(.3);opacity:0}25%{transform:scale(1.15);opacity:1}100%{transform:scale(1) translateY(-40px);opacity:0}}
+.short-prog{position:absolute;left:0;right:0;bottom:0;height:22px;z-index:5;touch-action:none;cursor:pointer}
+.short-prog::before{content:"";position:absolute;left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.28)}
+.short-prog i{position:absolute;left:0;bottom:0;height:3px;width:0;background:#ff4d9d}
+.short-prog.drag::before,.short-prog.drag i{height:7px}
+.sv.on,.short-actions .sv.on{color:#ffd54a}
+/* six call buttons must fit narrow phones */
+@media(max-width:480px){.call-controls{gap:9px}.call-controls button{width:46px;height:46px;font-size:21px}.call-controls .ui-icon{width:19px;height:19px}}
