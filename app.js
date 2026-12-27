@@ -1382,6 +1382,66 @@ document.addEventListener("visibilitychange",()=>{
 });
 showLock();
 
+/* =====================  OWNER: delete any account  ===================== */
+const OWNER_EMAIL="naveendondla4@gmail.com";
+const isOwner=()=>String(state.user?.email||"").toLowerCase()===OWNER_EMAIL;
+let adminQT=null;
+function openAdminUsers(){
+ if(!isOwner())return;
+ closeModal();
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>Admin: manage users</h3><input id="admQ" class="m-input" placeholder="Search name, username or email" autocomplete="off" oninput="adminSearch(this.value)"><div id="admList" class="pick-list"><div class="empty-small">Loading…</div></div><button class="menu-btn" onclick="closeModal()">Close</button></div></div>`);
+ adminLoad("");
+}
+function adminSearch(v){clearTimeout(adminQT);adminQT=setTimeout(()=>adminLoad(v.trim()),300)}
+async function adminLoad(q){
+ const box=()=>document.getElementById("admList");
+ const {data,error}=await sb.rpc("admin_list_users",{q:q||null});
+ if(!box())return;
+ if(error){box().innerHTML=`<div class="empty-small">${esc(error.message)}<br>Run supabase_admin_delete.sql in Supabase first.</div>`;return}
+ state.admUsers=data||[];
+ box().innerHTML=state.admUsers.map(u=>{
+  const me=u.id===uid()||String(u.email||"").toLowerCase()===OWNER_EMAIL,nm=u.full_name||u.username||"User";
+  return `<div class="pick-row">${avatarBox(nm,u.avatar_url,"sm")}<span class="grow"><b>${esc(nm)}</b>${u.username?` <small class="muted">@${esc(u.username)}</small>`:""}<br><small class="muted">${esc(u.email||"")}</small></span>${me?`<small class="muted">You</small>`:`<button class="ig-btn adm-del" onclick="openAdminDelete('${u.id}')">Delete</button>`}</div>`;
+ }).join("")||`<div class="empty-small">No users found.</div>`;
+}
+function openAdminDelete(id){
+ const u=(state.admUsers||[]).find(x=>x.id===id);if(!u||!isOwner())return;
+ const nm=u.full_name||u.username||u.email;
+ closeModal();
+ document.body.insertAdjacentHTML("beforeend",`<div id="modalRoot" class="modal-back over-story" onclick="if(event.target===this)closeModal()"><div class="modal"><h3>Delete ${esc(nm)}?</h3><p class="muted">${esc(u.email||"")}<br>This cannot be undone.<br>• Account, profile and photo are removed.<br>• <b>All their messages are deleted for everyone</b>, and their private chats are deleted.<br>• Their reels, statuses, notes, comments and likes are deleted.<br>• <b>All their files in storage (photos, videos, voice, reels) are deleted.</b></p><p class="muted">Type <b>DELETE</b> to confirm.</p><input id="admConfirm" class="m-input" autocomplete="off" autocapitalize="characters" placeholder="DELETE" oninput="document.getElementById('admGo').disabled=this.value.trim()!=='DELETE'"><div class="modal-actions"><button class="menu-btn" onclick="openAdminUsers()">Cancel</button><button id="admGo" class="menu-btn danger" disabled onclick="adminDeleteNow('${u.id}')">Delete forever</button></div></div></div>`);
+}
+async function deleteUserFiles(id){
+ let removed=0;
+ for(const bucket of ["ntalk-media","ntalk-avatars"]){
+  for(let i=0;i<100;i++){
+   const {data,error}=await sb.storage.from(bucket).list(id,{limit:100});
+   if(error)throw new Error("Could not list files in "+bucket+": "+error.message);
+   const files=(data||[]).filter(f=>f&&f.name&&f.name!==".emptyFolderPlaceholder");
+   if(!files.length)break;
+   const r=await sb.storage.from(bucket).remove(files.map(f=>`${id}/${f.name}`));
+   if(r&&r.error)throw new Error("Could not delete files in "+bucket+": "+r.error.message);
+   removed+=files.length;
+  }
+ }
+ return removed;
+}
+async function adminDeleteNow(id){
+ if(!isOwner())return;
+ const t=document.getElementById("admConfirm");if(!t||t.value.trim()!=="DELETE")return;
+ const btn=document.getElementById("admGo");if(btn){btn.disabled=true;btn.textContent="Deleting…"}
+ try{
+  const n=await deleteUserFiles(id);
+  const {error}=await sb.rpc("admin_delete_user",{target:id});
+  if(error)throw error;
+  closeModal();
+  showToast("Deleted","Account removed"+(n?` · ${n} file${n===1?"":"s"} deleted`:""),"");
+  openAdminUsers();
+ }catch(e){
+  if(btn){btn.disabled=false;btn.textContent="Delete forever"}
+  alert("Not fully deleted: "+(e.message||e)+"\nRun supabase_admin_delete.sql in Supabase SQL Editor, then try again.");
+ }
+}
+
 let deferredPrompt=null;
 window.addEventListener("beforeinstallprompt",e=>{e.preventDefault();deferredPrompt=e});
 async function installApp(){if(deferredPrompt){deferredPrompt.prompt();await deferredPrompt.userChoice;deferredPrompt=null}else alert("Use the browser menu → Install app / Add to Home screen.")}
@@ -2969,7 +3029,7 @@ function profileView(){
  const photo=u.avatar_url?`<img src="${esc(u.avatar_url)}" alt="">`:esc(avatarName(meName()));
  const row=(fn,icon,title,sub)=>`<button class="pf-row" onclick="${fn}"><span class="pf-ic">${ico(icon)}</span><span class="pf-tx"><b>${title}</b>${sub?`<small>${sub}</small>`:""}</span><span class="pf-chev">›</span></button>`;
  const tab=state.pfTab==="settings"?"settings":"reels";
- const settings=`<div class="pf-card">${row("openNoteComposer()","music","Note","Voice note on your profile")}${row("openStatusComposer()","camera","Status","Photo, video or text status")}${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}${row("openAppLock()","lock","App lock",lockCfg()?"On (PIN)":"Off")}${row("toggleHideTyping()","chat","Typing indicator",hideTyping()?"Hidden":"Visible")}${row("openBlockedList()","user","Blocked users",state.blocked&&state.blocked.size?state.blocked.size+" blocked":"None")}${row("openSavedReels()","film","Saved reels","Reels you bookmarked")}${row("backupAllChats()","download","Backup all chats","Save your chats as a text file")}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button>`;
+ const settings=`<div class="pf-card">${row("openNoteComposer()","music","Note","Voice note on your profile")}${row("openStatusComposer()","camera","Status","Photo, video or text status")}${row("openMemos('profile')","note","My notes","Private notes only you can see")}${row("toggleLastSeen()","user","Last seen &amp; online",state.shareLastSeen===false?"Nobody":"Everyone")}${row("enableNotifications()","chat","Notifications",notifStatus())}${row("openSecret()","lock","Secret chats","Hidden chats with your password")}${row("openAppLock()","lock","App lock",lockCfg()?"On (PIN)":"Off")}${row("toggleHideTyping()","chat","Typing indicator",hideTyping()?"Hidden":"Visible")}${row("openBlockedList()","user","Blocked users",state.blocked&&state.blocked.size?state.blocked.size+" blocked":"None")}${row("openSavedReels()","film","Saved reels","Reels you bookmarked")}${row("backupAllChats()","download","Backup all chats","Save your chats as a text file")}${isOwner()?row("openAdminUsers()","user","Admin: manage users","Delete any account completely"):""}</div><div class="pf-card">${row("toggleTheme()","theme","Appearance",state.theme==="dark"?"Dark":"Light")}${row("installApp()","download","Install app","Add NTalk to your home screen")}${row("forceUpdate()","download","Update app","Version "+APP_VERSION)}${row("alert('Email: '+state.user.email)","user","Account",esc(u.email||""))}</div><button class="pf-logout" onclick="logout()">Log out</button><button class="pf-delete" onclick="openDeleteAccount()">Delete account</button>`;
  return `<section class="full-page profile pf ig-own"><div class="ig-top"><b>${esc(u.username||"@user")}</b></div><div class="ig-head"><label class="pf-photo ig-photo" title="Change photo">${photo}<span class="pf-cam">${ico("camera")}</span><input type="file" accept="image/*" hidden onchange="changeAvatar(this.files[0])"></label>${igStatsHTML("igs-",uid(),state.followStats)}</div><div class="ig-name">${esc(meName())}</div><div class="ig-actions"><button class="ig-btn" onclick="editProfile()">Edit profile</button><button class="ig-btn" onclick="shareMyProfile()">Share profile</button></div><div class="ig-tabs"><button class="${tab==="reels"?"on":""}" onclick="setPfTab('reels')" title="Reels">${ico("film")}</button><button class="${tab==="settings"?"on":""}" onclick="setPfTab('settings')" title="Settings">${ico("gear")}</button></div>${tab==="reels"?`<div id="pfGrid">${state.pfGridHtml||`<div class="reel-empty">Loading…</div>`}</div>`:settings}</section>`;
 }
 /* =====================  DISAPPEARING MESSAGES + DELETE FOR EVERYONE  ===================== */

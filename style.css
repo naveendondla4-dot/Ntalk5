@@ -842,3 +842,5 @@ body.call-bar .toast{top:calc(var(--cbh) + 8px)}
 .sv.on,.short-actions .sv.on{color:#ffd54a}
 /* six call buttons must fit narrow phones */
 @media(max-width:480px){.call-controls{gap:9px}.call-controls button{width:46px;height:46px;font-size:21px}.call-controls .ui-icon{width:19px;height:19px}}
+.menu-btn.danger,.adm-del{background:#e11d48;color:#fff}.menu-btn.danger:disabled{opacity:.4}
+.adm-del{flex:none;padding:7px 14px}
